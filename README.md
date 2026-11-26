@@ -20,6 +20,17 @@ Photograph your clothes, shoes and bags. The AI recognizes every item, even when
 
 Send that link to your friends.
 
+## Alternative: private repo + Netlify (free)
+
+Keep the repository private and let Netlify host the app:
+
+1. Create a free account at [netlify.com](https://www.netlify.com) and sign in with GitHub.
+2. Click **Add new site → Import an existing project → GitHub** and pick the private `wardrobe` repository. Allow Netlify access to it when asked.
+3. Leave the build command empty, set the publish directory to `.` (already set in `netlify.toml`), and click **Deploy**.
+4. Your app is live at `https://SOMETHING.netlify.app`. You can rename it under **Site configuration → Change site name**.
+
+Every push to `main` redeploys the app automatically.
+
 ## Install on your phone
 
 - **iPhone:** open the link in **Safari**, tap the Share icon, then **Add to Home Screen**.
@@ -66,6 +77,7 @@ Everything is stored locally in the browser on each device. That means:
 | `app.js` | Logic: storage, AI, weather, ratings, sharing, backup |
 | `sw.js` | Offline start and installability |
 | `manifest.webmanifest` | App name, colors, icons |
+| `netlify.toml` | Netlify hosting settings |
 | `icon-*.png`, `apple-touch-icon.png` | App icons |
 
 ## Test locally

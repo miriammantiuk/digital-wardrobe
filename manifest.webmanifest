@@ -1,0 +1,16 @@
+{
+  "name": "Wardrobe – your digital closet",
+  "short_name": "Wardrobe",
+  "description": "Photograph your clothes and get outfit ideas for the weather and the occasion.",
+  "lang": "en",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ECEEE9",
+  "theme_color": "#2E46B8",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

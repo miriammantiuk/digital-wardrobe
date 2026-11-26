@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Wardrobe</title>
+<meta name="description" content="Digital closet with AI outfit ideas for the weather and the occasion.">
+<meta name="theme-color" content="#2E46B8">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Wardrobe">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Young+Serif&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#ECEEE9; --surface:#FFFFFF; --ink:#1D2629; --muted:#5E6A6C; --line:#D3D8D2;
+  --accent:#2E46B8; --accent-ink:#FFFFFF; --tag:#F0D9CF; --flat:#DFE3DB; --danger:#B3261E;
+  --serif:"Young Serif", Georgia, "Times New Roman", serif;
+  --sans:"Figtree", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px);
+}
+@media (prefers-color-scheme:dark){
+  :root{ --bg:#151A1C; --surface:#20272A; --ink:#E9ECE7; --muted:#9AA5A6; --line:#313A3D;
+    --accent:#8EA2FF; --accent-ink:#10183A; --tag:#4A3530; --flat:#1B2124; --danger:#FF8A80; }
+}
+*,*::before,*::after{box-sizing:inherit}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--sans);-webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent}
+img{max-width:100%;display:block}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+a{color:var(--accent)}
+.wrap{max-width:960px;margin:0 auto;padding:20px 18px calc(110px + env(safe-area-inset-bottom,0px))}
+header.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
+h1{font:400 clamp(30px,7vw,44px)/1.05 var(--serif);margin:0;letter-spacing:-.01em}
+h2{font:400 24px/1.2 var(--serif);margin:0 0 12px}
+.count{color:var(--muted);font-size:14px}
+.muted{color:var(--muted)}
+.small{font-size:14px}
+.iconbtn{background:var(--surface);border:1px solid var(--line);border-radius:12px;width:44px;height:44px;display:grid;place-items:center;cursor:pointer;flex:none}
+.iconbtn svg{width:22px;height:22px}
+
+.chips{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 10px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chips.wrapy{flex-wrap:wrap;overflow:visible}
+.chip{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:7px 14px;font-size:14px;white-space:nowrap;cursor:pointer}
+.chip[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.search{width:100%;border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:11px 14px;margin-bottom:10px}
+
+/* hang tags */
+.rack{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:18px 14px;margin-top:6px}
+.tag{position:relative;background:var(--surface);border:none;padding:26px 10px 12px;text-align:left;cursor:pointer;
+  clip-path:polygon(18% 0,82% 0,100% 9%,100% 100%,0 100%,0 9%)}
+.tag::before{content:"";position:absolute;top:8px;left:50%;width:11px;height:11px;margin-left:-5.5px;border-radius:50%;background:var(--bg);box-shadow:inset 0 0 0 1.5px var(--line)}
+.tag .ph{aspect-ratio:4/5;background:var(--flat);border-radius:4px;overflow:hidden}
+.tag .ph img{width:100%;height:100%;object-fit:contain}
+.tag .nm{font-weight:600;font-size:14px;line-height:1.3;margin-top:9px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tag .meta{font-size:12.5px;color:var(--muted);margin-top:2px}
+.tag .stub{display:inline-block;background:var(--tag);border-radius:3px;padding:1px 7px;font-size:12px;margin-top:6px}
+.tag .heart{position:absolute;top:30px;right:14px;font-size:13px}
+
+.empty{border:1.5px dashed var(--line);border-radius:16px;padding:34px 20px;text-align:center}
+.empty p{margin:6px 0 16px}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:none;border-radius:12px;padding:12px 18px;font-weight:600;cursor:pointer;background:var(--accent);color:var(--accent-ink);text-decoration:none}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.btn.danger{background:transparent;color:var(--danger);border:1px solid var(--line)}
+.btn:disabled{opacity:.5;cursor:default}
+.btn.block{width:100%}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+
+.panel{background:var(--surface);border-radius:16px;padding:18px;margin-bottom:16px}
+label.f{display:block;font-size:14px;font-weight:600;margin:14px 0 6px}
+.input{width:100%;border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:10px 12px}
+textarea.input{min-height:64px;resize:vertical}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.temp{display:flex;align-items:center;gap:12px}
+.temp input{flex:1;accent-color:var(--accent)}
+.temp output{font:400 26px/1 var(--serif);min-width:64px;text-align:right}
+.cityrow{display:flex;gap:8px}
+.cityrow .input{flex:1}
+.wxcard{display:flex;gap:14px;align-items:center;background:var(--flat);border-radius:12px;padding:12px 14px;margin:10px 0}
+.wxcard .t{font:400 28px/1 var(--serif);white-space:nowrap}
+.wxcard .d{font-size:14px;line-height:1.35}
+details.manual{margin-top:6px}
+details.manual summary{cursor:pointer;font-size:14px;color:var(--muted);padding:6px 0}
+
+.capture{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.capbtn{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:22px 14px;text-align:center;cursor:pointer}
+.capbtn strong{display:block;font:400 20px/1.2 var(--serif);margin:6px 0 2px}
+.capbtn svg{width:30px;height:30px;margin:0 auto}
+.photo-prev{border-radius:14px;overflow:hidden;background:var(--flat);margin:16px 0}
+.photo-prev img{width:100%;max-height:340px;object-fit:contain}
+.status{display:flex;gap:10px;align-items:center;padding:12px 14px;border-radius:12px;background:var(--surface);margin:12px 0}
+.spin{width:18px;height:18px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--accent);animation:sp 1s linear infinite;flex:none}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation-duration:3s}}
+.note{padding:12px 14px;border-radius:12px;background:var(--tag);font-size:14px;margin:12px 0}
+
+.pending{display:grid;gap:12px}
+.pcard{display:grid;grid-template-columns:96px 1fr;gap:12px;background:var(--surface);border-radius:14px;padding:12px}
+.pcard.off{opacity:.45}
+.pcard .ph{background:var(--flat);border-radius:8px;overflow:hidden;aspect-ratio:4/5}
+.pcard .ph img{width:100%;height:100%;object-fit:contain}
+.pcard .fields{display:grid;gap:8px;min-width:0}
+.pcard .tiny{display:flex;gap:14px;flex-wrap:wrap;font-size:13.5px}
+.pcard .tiny label{display:flex;gap:6px;align-items:center;cursor:pointer}
+
+.outfit{background:var(--surface);border-radius:18px;padding:16px;margin-bottom:16px}
+.flatlay{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px;background:var(--flat);border-radius:12px;padding:10px;margin:12px 0}
+.flatlay figure{margin:0;background:var(--surface);border-radius:8px;padding:6px}
+.flatlay img{aspect-ratio:1;object-fit:contain;width:100%}
+.flatlay figcaption{font-size:11.5px;line-height:1.25;color:var(--muted);margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.outfit .why{margin:0 0 6px}
+.outfit .tip{font-size:14px;color:var(--muted);margin:0 0 12px}
+.ctx{font-size:13px;color:var(--muted)}
+.vote{display:inline-flex;gap:6px}
+.vbtn{border:1px solid var(--line);background:transparent;border-radius:12px;padding:10px 14px;cursor:pointer;font-size:15px;line-height:1}
+.vbtn.up[aria-pressed="true"]{background:var(--accent);border-color:var(--accent)}
+.vbtn.down[aria-pressed="true"]{background:var(--ink);border-color:var(--ink)}
+.learn{font-size:13.5px;color:var(--muted);margin-top:10px}
+
+nav.tabs{position:fixed;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--line);display:flex;justify-content:center;padding-bottom:env(safe-area-inset-bottom,0px);z-index:10}
+nav.tabs .in{display:grid;grid-template-columns:repeat(4,1fr);max-width:560px;width:100%}
+nav.tabs button{background:none;border:none;padding:10px 4px 9px;font-size:12px;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--muted);cursor:pointer}
+nav.tabs button svg{width:22px;height:22px}
+nav.tabs button[aria-current="page"]{color:var(--ink);font-weight:600}
+nav.tabs button.add svg{background:var(--accent);color:var(--accent-ink);border-radius:50%;padding:4px;width:30px;height:30px;margin-top:-4px}
+
+.sheet{position:fixed;inset:0;background:rgba(10,14,16,.45);display:none;align-items:flex-end;justify-content:center;z-index:20}
+.sheet.open{display:flex}
+.sheet .body{background:var(--surface);width:100%;max-width:560px;max-height:90%;overflow:auto;border-radius:20px 20px 0 0;padding:20px 18px calc(20px + env(safe-area-inset-bottom,0px))}
+.sheet .hero{background:var(--flat);border-radius:12px;overflow:hidden}
+.sheet .hero img{width:100%;max-height:300px;object-fit:contain}
+.sheet hr{border:none;border-top:1px solid var(--line);margin:22px 0 6px}
+@media (min-width:700px){.sheet{align-items:center}.sheet .body{border-radius:20px}}
+.toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:999px;font-size:14px;z-index:30;display:none;max-width:90vw;text-align:center}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <section id="v-schrank">
+    <header class="top">
+      <h1>My closet</h1>
+      <div class="row"><span class="count" id="count"></span>
+        <button class="iconbtn" data-open-settings aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+      </div>
+    </header>
+    <div id="keyNote" class="note" hidden>Photo recognition and outfit ideas need an API key. <a href="#" data-open-settings>Set it up now</a></div>
+    <input class="search" id="q" type="search" placeholder="Search: color, material, “linen” …" aria-label="Search your closet">
+    <div class="chips" id="catChips" role="toolbar" aria-label="Category"></div>
+    <div id="rack" class="rack"></div>
+    <div id="rackEmpty" class="empty" hidden>
+      <h2>Nothing here yet</h2>
+      <p class="muted">Take a photo of a single piece or a whole pile. The AI recognizes every item and adds it for you.</p>
+      <button class="btn" data-go="add">Add your first photo</button>
+    </div>
+  </section>
+
+  <section id="v-add" hidden>
+    <header class="top"><h1>Add items</h1></header>
+    <div class="capture">
+      <label class="capbtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.6"/></svg>
+        <strong>Take a photo</strong><span class="small muted">Opens the camera</span>
+        <input type="file" accept="image/*" capture="environment" id="camIn" hidden>
+      </label>
+      <label class="capbtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="m4 16 4.5-4.5 4 4 2.5-2.5L20 18"/><circle cx="15.5" cy="8.5" r="1.5"/></svg>
+        <strong>From gallery</strong><span class="small muted">Pick a picture</span>
+        <input type="file" accept="image/*" id="galIn" hidden>
+      </label>
+    </div>
+    <p class="small muted">Tip: lay items flat on a light surface with some space between them. A photo of an outfit you’re wearing works too.</p>
+    <div id="photoPrev" class="photo-prev" hidden><img alt="Your photo"></div>
+    <div id="addStatus"></div>
+    <div id="pending" class="pending"></div>
+    <div id="pendingActions" class="row" style="margin-top:14px" hidden>
+      <button class="btn" id="savePending">Add to closet</button>
+      <button class="btn ghost" id="discardPending">Discard</button>
+    </div>
+  </section>
+
+  <section id="v-find" hidden>
+    <header class="top"><h1>What should I wear?</h1></header>
+    <div class="panel">
+      <label class="f" style="margin-top:0">When?</label>
+      <div class="chips" id="dayChips"></div>
+      <label class="f" for="city">Weather for</label>
+      <div class="cityrow">
+        <input class="input" id="city" placeholder="City, e.g. London" autocomplete="address-level2" enterkeyhint="search">
+        <button class="iconbtn" id="locBtn" aria-label="Use my current location"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg></button>
+      </div>
+      <div id="wxCard"></div>
+      <details class="manual">
+        <summary>Adjust the weather yourself</summary>
+        <div class="chips wrapy" id="wxChips" style="margin-top:8px"></div>
+        <div class="temp"><input type="range" id="temp" min="-10" max="38" value="16" aria-label="Temperature"><output id="tempOut">16 °C</output></div>
+      </details>
+      <label class="f">Occasion</label>
+      <div class="chips wrapy" id="occChips"></div>
+      <input class="input" id="occFree" placeholder="Or your own, e.g. “my niece’s christening”">
+      <label class="f" for="place">Where exactly?</label>
+      <input class="input" id="place" placeholder="e.g. beer garden outside, air-conditioned office">
+      <label class="f" for="wish">Wishes <span class="muted" style="font-weight:400">(optional)</span></label>
+      <textarea class="input" id="wish" placeholder="e.g. “comfy, lots of walking”, “nothing black”"></textarea>
+      <button class="btn block" id="findBtn" style="margin-top:16px">Suggest 3 outfits</button>
+      <div class="learn" id="learn"></div>
+    </div>
+    <div id="findStatus"></div>
+    <div id="results"></div>
+  </section>
+
+  <section id="v-saved" hidden>
+    <header class="top"><h1>Saved outfits</h1><span class="count" id="savedCount"></span></header>
+    <div id="savedList"></div>
+    <div id="savedEmpty" class="empty" hidden>
+      <h2>No outfits yet</h2>
+      <p class="muted">Get some suggestions and save the ones you like.</p>
+      <button class="btn" data-go="find">Find an outfit</button>
+    </div>
+  </section>
+</div>
+
+<nav class="tabs" aria-label="Sections"><div class="in">
+  <button data-go="schrank" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 6a2 2 0 1 1 2 2c-1 0-2 .7-2 1.7V10l8.5 6.2c.8.6.4 1.8-.6 1.8H4.1c-1 0-1.4-1.2-.6-1.8L12 10"/></svg>Closet</button>
+  <button data-go="add" class="add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg>Add</button>
+  <button data-go="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z"/></svg>Outfits</button>
+  <button data-go="saved"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M7 3h10v18l-5-4-5 4z"/></svg>Saved</button>
+</div></nav>
+
+<div class="sheet" id="sheet" role="dialog" aria-modal="true"><div class="body" id="sheetBody"></div></div>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="app.js"></script>
+<script>
+  if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+</script>
+</body>
+</html>

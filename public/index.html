@@ -117,13 +117,18 @@ label.f{display:block;margin:16px 0 6px;font:500 11px/14px var(--sans);letter-sp
 .empty p{margin:8px 0 18px}
 
 /* scan */
-.scanframe{position:relative;border-radius:var(--r-lg);overflow:hidden;background:var(--stone);box-shadow:var(--float)}
-.scanframe > img{width:100%;height:auto;max-height:70vh;object-fit:contain;margin:0 auto}
-.scanframe .shade{position:absolute;inset:0;background:linear-gradient(to top,rgba(26,25,24,.28),transparent 40%,rgba(26,25,24,.12));pointer-events:none}
+.scanframe{position:relative;border-radius:var(--r-lg);overflow:visible;background:var(--stone);box-shadow:var(--float);width:fit-content;max-width:100%;margin:0 auto}
+.scanframe > img{border-radius:var(--r-lg);display:block;width:auto;height:auto;max-width:100%;max-height:70vh}
+.scanframe .shade{position:absolute;inset:0;border-radius:var(--r-lg);background:linear-gradient(to top,rgba(26,25,24,.28),transparent 40%,rgba(26,25,24,.12));pointer-events:none}
 .boxes{position:absolute;inset:0}
 .bbox{position:absolute;border-radius:var(--r-lg);background:rgba(250,249,246,.12);border:1.5px solid rgba(250,249,246,.85);padding:0}
-.bbox.on{background:rgba(184,93,67,.14);border-color:var(--accent)}
-.bbox span{position:absolute;top:6px;left:6px;display:inline-flex;gap:5px;align-items:center;background:#1A1918;color:#FAF9F6;border-radius:999px;padding:3px 9px;
+.bbox.on{background:rgba(184,93,67,.14);border-color:var(--accent);cursor:move;touch-action:none;z-index:2}
+.bbox .h{position:absolute;width:22px;height:22px;border-radius:50%;background:#FAF9F6;border:2px solid var(--accent);box-shadow:0 1px 4px rgba(0,0,0,.25);touch-action:none}
+.bbox .h::after{content:"";position:absolute;inset:-12px}
+.bbox .h.nw{left:-11px;top:-11px;cursor:nwse-resize}.bbox .h.ne{right:-11px;top:-11px;cursor:nesw-resize}
+.bbox .h.sw{left:-11px;bottom:-11px;cursor:nesw-resize}.bbox .h.se{right:-11px;bottom:-11px;cursor:nwse-resize}
+.pcard.active{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.bbox span{pointer-events:none;position:absolute;top:6px;left:6px;display:inline-flex;gap:5px;align-items:center;background:#1A1918;color:#FAF9F6;border-radius:999px;padding:3px 9px;
   font:600 10px/12px var(--sans);letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;max-width:150px;overflow:hidden;text-overflow:ellipsis}
 .bbox span b{color:#FFB5A0;font-weight:600}
 .badges{position:absolute;bottom:12px;left:12px;right:12px;display:flex;justify-content:space-between;gap:8px;pointer-events:none}
@@ -275,7 +280,7 @@ nav.tabs button[aria-current="page"]{color:var(--accent)}
 
   <!-- CLOSET -->
   <section id="v-schrank" data-title="Closet">
-    <div id="keyNote" class="note" hidden>Photo recognition and outfit ideas need an API key. <a href="#" data-open-settings>Set it up now</a></div>
+    <div id="keyNote" class="note" hidden>Photo recognition and outfit ideas need AI. <a href="#" data-open-settings>Connect it in Settings</a></div>
     <div class="summary"><span class="n" id="count">0 Items</span><span class="pill" id="favCount" hidden></span></div>
     <input class="input search" id="q" type="search" placeholder="Search color, material, “linen” …" aria-label="Search your closet">
     <div class="chips" id="catChips" role="toolbar" aria-label="Category"></div>

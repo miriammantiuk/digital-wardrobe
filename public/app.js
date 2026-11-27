@@ -19,6 +19,8 @@ const S = { items: [], outfits: [], feedback: [], cat: "All", q: "", pending: []
 
 /* ================= Settings ================= */
 const PROVIDERS = {
+  netlify:    { label: "Netlify AI (no API key)", model: "", keyUrl: "",
+                hint: "Uses Claude through your Netlify project. Costs come from your Netlify credits. Enter the access code from your setup link." },
   anthropic:  { label: "Claude (Anthropic API)", model: "claude-sonnet-5-5", keyUrl: "https://console.anthropic.com/settings/keys",
                 hint: "Pay per use. Excellent at recognizing clothes in photos." },
   gemini:     { label: "Google Gemini", model: "gemini-flash-latest", keyUrl: "https://aistudio.google.com/apikey",
@@ -27,13 +29,24 @@ const PROVIDERS = {
                 hint: "Enter a model, e.g. a vision model ending in “:free” from openrouter.ai/models." }
 };
 const SETTINGS_KEY = "wardrobe.settings";
-const DEFAULT_SETTINGS = { provider: "anthropic", key: "", model: "", city: "", units: "metric" };
+const DEFAULT_SETTINGS = { provider: "netlify", key: "", code: "", model: "", city: "", units: "metric" };
 function getSettings(){
   try { return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}") }; }
   catch { return { ...DEFAULT_SETTINGS }; }
 }
 function setSettings(patch){ localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...getSettings(), ...patch })); updateKeyNote(); }
-function updateKeyNote(){ $("#keyNote").hidden = !!getSettings().key; }
+const hasAI = (s = getSettings()) => s.provider === "netlify" ? !!s.code : !!s.key;
+function updateKeyNote(){ $("#keyNote").hidden = hasAI(); }
+// A setup link like https://…/#code=XXXX connects this device to Netlify AI in one tap.
+function readSetupLink(){
+  const m = /(?:^|[#&])code=([A-Za-z0-9_-]{6,128})/.exec(location.hash);
+  if (!m) return;
+  setSettings({ provider: "netlify", code: m[1] });
+  history.replaceState(null, "", location.pathname + location.search);
+  setTimeout(() => toast("Netlify AI connected on this device"), 300);
+}
+readSetupLink();
+addEventListener("hashchange", readSetupLink);
 const imperial = () => getSettings().units === "imperial";
 const TU = () => imperial() ? "°F" : "°C";
 const WU = () => imperial() ? "mph" : "km/h";
@@ -77,19 +90,35 @@ function draw(src, sx, sy, sw, sh, max){
 const blobOf = (c, q = .86) => new Promise(r => c.toBlob(r, "image/jpeg", q));
 const blobToDataURL = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
 const blobToB64 = async b => (await blobToDataURL(b)).split(",")[1];
-// Turns the model's box into fractions of the photo (0–1). Accepts fractions, 0–1000 scales and pixels.
-function normBox(canvas, box){
-  const W = canvas.width, H = canvas.height;
-  let [x, y, w, h] = (Array.isArray(box) && box.length === 4 ? box : [0, 0, 1, 1]).map(Number);
-  if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0) return [0, 0, 1, 1];
-  if (Math.max(x, y, w, h) > 1.5) {
-    const px = x + w <= W * 1.02 && y + h <= H * 1.02;                    // fits the photo in pixels?
-    const k = !px && Math.max(x + w, y + h) <= 1000 ? [1000, 1000] : [W, H]; // else a 0–1000 scale
-    x /= k[0]; y /= k[1]; w /= k[0]; h /= k[1];
+// Turns the model's box into [x, y, width, height] as fractions of the photo (0–1).
+// Understands named edges {left,top,right,bottom}, Gemini's box_2d [ymin,xmin,ymax,xmax],
+// plain corner arrays, and the scales models use: fractions, 0–1000 and pixels.
+const FULL = [0, 0, 1, 1];
+function normBox(canvas, f){
+  const W = canvas.width, H = canvas.height, b = f?.box ?? f?.bbox ?? f?.bbox_2d, num = v => Number(v);
+  let l, t, r, btm;
+  if (b && !Array.isArray(b) && typeof b === "object") {
+    l = num(b.left ?? b.x1 ?? b.xmin ?? b.x); t = num(b.top ?? b.y1 ?? b.ymin ?? b.y);
+    r = num(b.right ?? b.x2 ?? b.xmax ?? (b.x != null && b.width != null ? +b.x + +b.width : NaN));
+    btm = num(b.bottom ?? b.y2 ?? b.ymax ?? (b.y != null && b.height != null ? +b.y + +b.height : NaN));
+  } else if (Array.isArray(f?.box_2d) && f.box_2d.length === 4) {
+    [t, l, btm, r] = f.box_2d.map(num);                     // Gemini order
+  } else if (Array.isArray(b) && b.length === 4) {
+    [l, t, r, btm] = b.map(num);                            // most models: corners
+    if (r <= l || btm <= t) { r = l + r; btm = t + btm; }   // was [x, y, width, height]
+  } else return FULL;
+  if (![l, t, r, btm].every(Number.isFinite)) return FULL;
+  if (r < l) [l, r] = [r, l];
+  if (btm < t) [t, btm] = [btm, t];
+  const max = Math.max(l, t, r, btm), model = (getSettings().model || "").toLowerCase();
+  let sx = 1, sy = 1;
+  if (max > 1.5) {
+    const pixelModel = /qwen-?2(\.5)?-vl/.test(model);       // Qwen 2/2.5 VL answer in pixels
+    if (!pixelModel && max <= 1000) { sx = sy = 1000; } else { sx = W; sy = H; }
   }
-  x = Math.max(0, Math.min(1, x)); y = Math.max(0, Math.min(1, y));
-  w = Math.min(1 - x, w); h = Math.min(1 - y, h);
-  return w < .02 || h < .02 ? [0, 0, 1, 1] : [x, y, w, h];
+  l /= sx; r /= sx; t /= sy; btm /= sy;
+  l = Math.max(0, Math.min(1, l)); r = Math.max(0, Math.min(1, r)); t = Math.max(0, Math.min(1, t)); btm = Math.max(0, Math.min(1, btm));
+  return r - l < .02 || btm - t < .02 ? FULL : [l, t, r - l, btm - t];
 }
 function cropBox(canvas, nb){
   const W = canvas.width, H = canvas.height;
@@ -121,13 +150,23 @@ function parseJSON(text){
 }
 async function llm(prompt, imageBlob){
   const s = getSettings();
-  if (!s.key) throw new AppErr("Add an API key in Settings first.", "no_key");
+  if (!hasAI(s)) throw new AppErr(s.provider === "netlify" ? "Enter your access code in Settings first." : "Add an API key in Settings first.", "no_key");
   const model = s.model || PROVIDERS[s.provider]?.model;
-  if (!model) throw new AppErr("Enter a model in Settings.", "no_model");
+  if (!model && s.provider !== "netlify") throw new AppErr("Enter a model in Settings.", "no_model");
   const b64 = imageBlob ? await blobToB64(imageBlob) : null;
   let text = "";
   try {
-    if (s.provider === "anthropic") {
+    if (s.provider === "netlify") {
+      const r = await fetch("/api/ai", { method: "POST", headers: { "content-type": "application/json", "x-app-code": s.code },
+        body: JSON.stringify({ prompt, image: b64 }) });
+      const j = await r.json().catch(() => null);
+      if (r.status === 401) throw new AppErr("The access code is wrong. Check it in Settings.", "auth");
+      if (r.status === 404) throw new AppErr("Netlify AI isn’t set up for this address yet. Deploy the full project folder (with package.json) to Netlify.", "no_fn");
+      if (r.status === 503) throw new AppErr(j?.error === "not_configured" ? "The access code isn’t set up on Netlify yet." : "Netlify AI isn’t active for this project yet.", "inactive");
+      if (r.status === 429) throw new AppErr("Netlify AI limit reached. Wait a minute, or check your Netlify credits.", "limit");
+      if (!r.ok) throw new AppErr(`Netlify AI returned an error (${r.status})${j?.message ? ": " + j.message : ""}.`, "http");
+      text = j?.text || "";
+    } else if (s.provider === "anthropic") {
       const content = [];
       if (b64) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: b64 } });
       content.push({ type: "text", text: prompt });
@@ -355,8 +394,9 @@ $("#galIn").onchange = e => { const f = e.target.files[0]; e.target.value = ""; 
 const ANALYZE_PROMPT = `You are helping build a digital closet. The photo shows either a single item or several items (laid out, in a pile, or worn by a person).
 Find EVERY visible piece of clothing, every pair of shoes, every bag and every clear accessory (belt, scarf, hat, sunglasses, jewelry). Ignore people, skin, furniture and background. A pair of shoes counts as ONE item.
 Reply with ONLY JSON in exactly this shape, no other text:
-{"items":[{"name":"short English name, e.g. Light-blue oversized denim jacket","category":"Top|Knitwear|Pants|Skirt|Dress|Jacket & Coat|Shoes|Bag|Accessory","color":"main color(s)","material":"likely material","pattern":"solid|striped|checked|floral|patterned","formality":"sporty|casual|smart casual|business|formal","warmth":3,"waterproof":false,"season":["spring","summer","fall","winter"],"tags":["2-4 short keywords about cut/style"],"box":[0.1,0.2,0.3,0.4]}]}
-"warmth": 1 = very light to 5 = very warm. "box": bounding box as fractions of image width and height (0 to 1): [x_left, y_top, width, height], tight around the item.`;
+{"items":[{"name":"short English name, e.g. Light-blue oversized denim jacket","category":"Top|Knitwear|Pants|Skirt|Dress|Jacket & Coat|Shoes|Bag|Accessory","color":"main color(s)","material":"likely material","pattern":"solid|striped|checked|floral|patterned","formality":"sporty|casual|smart casual|business|formal","warmth":3,"waterproof":false,"season":["spring","summer","fall","winter"],"tags":["2-4 short keywords about cut/style"],"box":{"left":120,"top":80,"right":460,"bottom":610}}]}
+"warmth": 1 = very light to 5 = very warm.
+"box": the item's bounding box as integers on a 0–1000 scale, where 0,0 is the top-left corner of the photo and 1000,1000 the bottom-right corner. "left"/"right" are horizontal edges, "top"/"bottom" vertical edges. Make it tight around the item only (for worn clothes: just that garment, not the whole person).`;
 
 async function handlePhoto(file){
   const st = $("#addStatus");
@@ -366,7 +406,7 @@ async function handlePhoto(file){
   S.fullCanvas = full;
   $("#photoPrev").hidden = false; $("#capHint").hidden = true; $("#boxes").innerHTML = ""; $("#foundBadge").hidden = true;
   $("#photoPrev img").src = full.toDataURL("image/jpeg", .8);
-  if (!getSettings().key) { status(st, `Without an API key you fill in the details yourself. <a href="#" data-open-settings>Set up a key</a>`); manualPending(); return; }
+  if (!hasAI()) { status(st, `Without AI you fill in the details and drag the box yourself. <a href="#" data-open-settings>Connect AI</a>`); manualPending(); return; }
   status(st, "The AI is looking for the individual items …", true);
   try {
     const res = await llm(ANALYZE_PROMPT, await blobOf(full));
@@ -376,13 +416,17 @@ async function handlePhoto(file){
       meta: { name: String(f.name), category: CATS.includes(f.category) ? f.category : "Top", color: String(f.color || ""), material: String(f.material || ""),
               pattern: String(f.pattern || ""), formality: FORMAL.includes(f.formality) ? f.formality : "casual", warmth: Math.min(5, Math.max(1, Number(f.warmth) || 3)),
               waterproof: !!f.waterproof, season: Array.isArray(f.season) ? f.season.map(String) : [], tags: Array.isArray(f.tags) ? f.tags.map(String) : [] },
-      nbox: normBox(full, f.box), include: true, useFull: false })).map(p => ({ ...p, canvas: cropBox(full, p.nbox) }));
-    status(st, `Check the names and crops below, then save them to your closet.`);
+      nbox: normBox(full, f), include: true, useFull: false })).map(p => ({ ...p, canvas: cropBox(full, p.nbox) }));
+    S.activeBox = 0;
+    status(st, `Check names and crops. If a crop is off, tap its box on the photo, then drag it or its corners.`);
     renderPending();
   } catch (e) { status(st, esc(e.message || "Recognition failed.")); manualPending(); }
 }
 function manualPending(){
-  S.pending = [{ meta: { name: "", category: "Top", color: "", material: "", pattern: "", formality: "casual", warmth: 3, waterproof: false, tags: [], season: [] }, canvas: null, include: true, useFull: true }];
+  const nbox = [.1, .1, .8, .8];
+  S.pending = [{ meta: { name: "", category: "Top", color: "", material: "", pattern: "", formality: "casual", warmth: 3, waterproof: false, tags: [], season: [] },
+    nbox, canvas: cropBox(S.fullCanvas, nbox), include: true, useFull: false }];
+  S.activeBox = 0;
   renderPending();
 }
 function renderPending(){
@@ -398,16 +442,53 @@ function renderPending(){
     </article>`;
   }).join("");
   const n = S.pending.filter(p => p.include).length, boxed = S.pending.filter(p => p.nbox);
-  $("#boxes").innerHTML = S.pending.map((p, i) => p.nbox && p.include ? `<button class="bbox ${i === 0 ? "on" : ""}" data-box="${i}" style="left:${p.nbox[0] * 100}%;top:${p.nbox[1] * 100}%;width:${p.nbox[2] * 100}%;height:${p.nbox[3] * 100}%" aria-label="Item ${i + 1}"><span><b>${i + 1}</b>${esc(p.meta.category)}</span></button>` : "").join("");
+  if (!(S.activeBox in S.pending)) S.activeBox = 0;
+  $("#boxes").innerHTML = S.pending.map((p, i) => p.nbox && p.include ? `<div class="bbox ${i === S.activeBox ? "on" : ""}" data-box="${i}" role="button" tabindex="0" style="left:${p.nbox[0] * 100}%;top:${p.nbox[1] * 100}%;width:${p.nbox[2] * 100}%;height:${p.nbox[3] * 100}%" aria-label="Item ${i + 1}: drag to move, drag corners to resize"><span><b>${i + 1}</b>${esc(p.meta.category)}</span>${i === S.activeBox ? '<i class="h nw" data-h="nw"></i><i class="h ne" data-h="ne"></i><i class="h sw" data-h="sw"></i><i class="h se" data-h="se"></i>' : ""}</div>` : "").join("");
+  document.querySelectorAll(".pcard").forEach(c => c.classList.toggle("active", +c.dataset.i === S.activeBox));
   $("#foundBadge").hidden = !boxed.length; $("#foundBadge").textContent = `${boxed.length} ${boxed.length === 1 ? "piece" : "pieces"} found`;
   $("#pendCount").textContent = S.pending.length;
   $("#saveLabel").textContent = n > 1 ? `Save ${n} items to closet` : "Save to closet";
   $("#pendingActions").hidden = !S.pending.length; $("#savePending").hidden = !S.pending.length;
 }
-$("#boxes").addEventListener("click", e => {
-  const b = e.target.closest("[data-box]"); if (!b) return;
-  document.querySelectorAll(".bbox").forEach(x => x.classList.toggle("on", x === b));
-  $(`.pcard[data-i="${b.dataset.box}"]`)?.scrollIntoView({ behavior: "smooth", inline: "start", block: "nearest" });
+// Tap a box to select it; drag the selected box to move it, drag a corner to resize. The crop updates on release.
+function selectBox(i, scroll){
+  S.activeBox = i; renderPending();
+  if (scroll) $(`.pcard[data-i="${i}"]`)?.scrollIntoView({ behavior: "smooth", inline: "start", block: "nearest" });
+}
+let drag = null;
+$("#boxes").addEventListener("pointerdown", e => {
+  const el = e.target.closest("[data-box]"); if (!el) return;
+  const i = +el.dataset.box;
+  if (i !== S.activeBox) { selectBox(i, true); return; }
+  const rect = $("#boxes").getBoundingClientRect();
+  drag = { i, el, h: e.target.dataset.h || "move", x0: e.clientX, y0: e.clientY, b0: [...S.pending[i].nbox], rect, moved: false };
+  el.setPointerCapture(e.pointerId); e.preventDefault();
+});
+$("#boxes").addEventListener("pointermove", e => {
+  if (!drag) return;
+  const dx = (e.clientX - drag.x0) / drag.rect.width, dy = (e.clientY - drag.y0) / drag.rect.height;
+  if (Math.abs(dx) + Math.abs(dy) > .003) drag.moved = true;
+  let [x, y, w, h] = drag.b0; const min = .05, cl = v => Math.max(0, Math.min(1, v));
+  if (drag.h === "move") { x = cl(Math.min(x + dx, 1 - w)); y = cl(Math.min(y + dy, 1 - h)); }
+  else {
+    let l = x, t = y, r = x + w, b = y + h;
+    if (drag.h.includes("w")) l = cl(Math.min(l + dx, r - min)); else r = cl(Math.max(r + dx, l + min));
+    if (drag.h.includes("n")) t = cl(Math.min(t + dy, b - min)); else b = cl(Math.max(b + dy, t + min));
+    x = l; y = t; w = r - l; h = b - t;
+  }
+  S.pending[drag.i].nbox = [x, y, w, h];
+  Object.assign(drag.el.style, { left: x * 100 + "%", top: y * 100 + "%", width: w * 100 + "%", height: h * 100 + "%" });
+});
+const endDrag = () => {
+  if (!drag) return;
+  const p = S.pending[drag.i], moved = drag.moved; drag = null;
+  if (moved) { p.canvas = cropBox(S.fullCanvas, p.nbox); p.useFull = false; renderPending(); }
+};
+$("#boxes").addEventListener("pointerup", endDrag);
+$("#boxes").addEventListener("pointercancel", endDrag);
+$("#pending").addEventListener("click", e => {
+  if (e.target.closest("input,select,label")) return;
+  const c = e.target.closest(".pcard"); if (c && +c.dataset.i !== S.activeBox) selectBox(+c.dataset.i, false);
 });
 $("#pending").addEventListener("input", e => {
   const card = e.target.closest(".pcard"); if (!card) return; const p = S.pending[card.dataset.i]; const k = e.target.dataset.k;
@@ -612,9 +693,9 @@ function openSettings(){
     <h2>Settings</h2>
     <label class="f" for="sProv">AI provider</label><select class="input" id="sProv">${opts}</select>
     <p class="small muted" id="sHint"></p>
-    <label class="f" for="sKey">API key</label><input class="input" id="sKey" type="password" autocomplete="off" value="${esc(s.key)}" placeholder="Paste your key">
-    <p class="small muted"><a id="sKeyLink" target="_blank" rel="noopener">Create a key with the provider</a>. It’s stored only on this device.</p>
-    <label class="f" for="sModel">Model</label><input class="input" id="sModel" value="${esc(s.model)}">
+    <label class="f" for="sKey" id="sKeyLabel">API key</label><input class="input" id="sKey" type="password" autocomplete="off" placeholder="Paste your key">
+    <p class="small muted" id="sKeyHelp"><a id="sKeyLink" target="_blank" rel="noopener">Create a key with the provider</a>. It’s stored only on this device.</p>
+    <div id="sModelWrap"><label class="f" for="sModel">Model</label><input class="input" id="sModel" value="${esc(s.model)}"></div>
     <label class="f" for="sUnits">Units</label><select class="input" id="sUnits">
       <option value="metric" ${s.units !== "imperial" ? "selected" : ""}>°C and km/h</option>
       <option value="imperial" ${s.units === "imperial" ? "selected" : ""}>°F and mph</option></select>
@@ -632,11 +713,19 @@ function openSettings(){
     </div>
     <hr>
     <div class="row"><button class="btn danger" id="sWipe">Delete all data</button><button class="btn ghost" data-close style="margin-left:auto">Close</button></div>`);
-  const sync = () => { const p = PROVIDERS[$("#sProv").value]; $("#sHint").textContent = p.hint; $("#sKeyLink").href = p.keyUrl; $("#sModel").placeholder = p.model || "e.g. provider/model-name:free"; };
+  const sync = () => {
+    const k = $("#sProv").value, p = PROVIDERS[k], cur = getSettings(), nl = k === "netlify";
+    $("#sHint").textContent = p.hint;
+    $("#sKeyLabel").textContent = nl ? "Access code" : "API key";
+    $("#sKey").placeholder = nl ? "From your setup link" : "Paste your key";
+    $("#sKey").value = nl ? cur.code : cur.key;
+    $("#sKeyHelp").hidden = nl; $("#sModelWrap").hidden = nl;
+    $("#sKeyLink").href = p.keyUrl; $("#sModel").placeholder = p.model || "e.g. provider/model-name:free";
+  };
   $("#sProv").onchange = () => { $("#sModel").value = ""; sync(); }; sync();
   const save = () => {
-    const unitsChanged = $("#sUnits").value !== getSettings().units;
-    setSettings({ provider: $("#sProv").value, key: $("#sKey").value.trim(), model: $("#sModel").value.trim(), units: $("#sUnits").value });
+    const unitsChanged = $("#sUnits").value !== getSettings().units, k = $("#sProv").value, v = $("#sKey").value.trim();
+    setSettings({ provider: k, ...(k === "netlify" ? { code: v } : { key: v }), model: $("#sModel").value.trim(), units: $("#sUnits").value });
     if (unitsChanged) { setTempSlider(imperial() ? 61 : 16); S.weather = null; $("#wxCard").innerHTML = ""; if ($("#city").value.trim()) loadWeather(false); }
   };
   $("#sSave").onclick = () => { save(); toast("Settings saved"); closeSheet(); };

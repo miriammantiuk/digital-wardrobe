@@ -20,16 +20,22 @@ Photograph your clothes, shoes and bags. The AI recognizes every item, even when
 
 Send that link to your friends.
 
-## Alternative: private repo + Netlify (free)
+## Hosting on Netlify (with built-in AI, no API key)
 
-Keep the repository private and let Netlify host the app:
+The project has two parts:
 
-1. Create a free account at [netlify.com](https://www.netlify.com) and sign in with GitHub.
-2. Click **Add new site → Import an existing project → GitHub** and pick the private `wardrobe` repository. Allow Netlify access to it when asked.
-3. Leave the build command empty, set the publish directory to `.` (already set in `netlify.toml`), and click **Deploy**.
-4. Your app is live at `https://SOMETHING.netlify.app`. You can rename it under **Site configuration → Change site name**.
+| Folder | What it is |
+|---|---|
+| `public/` | The app itself (static files) |
+| `netlify/functions/ai.mjs` | A small server function at `/api/ai` that calls Claude through **Netlify AI Gateway**, so phones need no API key |
 
-Every push to `main` redeploys the app automatically.
+**Deploy:** drag the **whole project folder** (the one containing `netlify.toml` and `package.json`) onto your project's **Deploys** page on Netlify. Netlify installs the dependency, builds the function and publishes `public/`. In the deploy log you should see one function, `ai`.
+
+**Access code:** the function only answers requests that carry the access code stored in the Netlify environment variable `APP_ACCESS_CODE` (Project configuration → Environment variables). Without it, anyone who knows your address could use up your credits. Open the app once with `https://YOUR-SITE.netlify.app/#code=YOUR_CODE` on each device; the app remembers the code and removes it from the address bar. To lock everyone out, change the variable and redeploy.
+
+**Costs:** AI Gateway usage is paid from your Netlify credits (Free plan: a monthly credit allowance; $1 of model usage = 180 credits). One photo scan or outfit request with Claude Sonnet is roughly 1 cent. To spend less, set the environment variable `AI_MODEL` to a cheaper Claude model. Check usage under **Team → Usage**.
+
+You can still use your own API key instead (Claude, Gemini or OpenRouter) in the app's Settings.
 
 ## Install on your phone
 
@@ -66,25 +72,28 @@ Everything is stored locally in the browser on each device. That means:
 ## Publishing updates
 
 1. Change the files in the repository.
-2. In `sw.js`, bump the line `const VERSION = "wardrobe-v1";`, e.g. to `v2`.
+2. In `public/sw.js`, bump the line `const VERSION = "wardrobe-v1";`, e.g. to `v2`.
 3. Phones pick up the new version the next time the app is opened, at the latest on the second launch.
 
 ## Files
 
 | File | Contents |
 |---|---|
-| `index.html` | Layout and design |
-| `app.js` | Logic: storage, AI, weather, ratings, sharing, backup |
-| `sw.js` | Offline start and installability |
-| `manifest.webmanifest` | App name, colors, icons |
-| `netlify.toml` | Netlify hosting settings |
-| `icon-*.png`, `apple-touch-icon.png` | App icons |
+| `public/index.html` | Layout and design (Atelier Archive) |
+| `public/app.js` | Logic: storage, AI, weather, ratings, crop editor, sharing, backup |
+| `public/sw.js` | Offline start and installability |
+| `public/manifest.webmanifest` | App name, colors, icons |
+| `public/icon-*.png`, `public/apple-touch-icon.png` | App icons |
+| `netlify/functions/ai.mjs` | AI endpoint via Netlify AI Gateway |
+| `netlify.toml`, `package.json` | Netlify build settings and dependency |
 
 ## Test locally
 
 ```bash
-python3 -m http.server 8000
+cd public && python3 -m http.server 8000
 ```
+
+(The `/api/ai` function only runs on Netlify or with `netlify dev`.)
 
 Then open `http://localhost:8000` in your browser. On a phone, camera and location only work over `https`, so use the GitHub Pages address there.
 

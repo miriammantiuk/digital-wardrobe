@@ -1,6 +1,12 @@
-# Netlify configuration for Wardrobe (static site, no build step)
+# Netlify configuration for Wardrobe
+# public/            -> the app (static files)
+# netlify/functions/ -> the AI endpoint that uses Netlify's AI Gateway (no API key needed)
 [build]
-  publish = "."
+  publish = "public"
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"
 
 # The service worker must never be cached, otherwise phones keep the old version.
 [[headers]]

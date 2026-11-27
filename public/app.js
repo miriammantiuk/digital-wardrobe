@@ -55,8 +55,8 @@ const WU = () => imperial() ? "mph" : "km/h";
 const idb = (() => {
   let p;
   const open = () => p ||= new Promise((res, rej) => {
-    const r = indexedDB.open("wardrobe", 1);
-    r.onupgradeneeded = () => { for (const s of ["items","outfits","feedback"]) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s, { keyPath: "id" }); };
+    const r = indexedDB.open("wardrobe", 2);
+    r.onupgradeneeded = () => { for (const s of ["items","outfits","feedback","profile"]) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s, { keyPath: "id" }); };
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   });
   const run = async (store, mode, fn) => { const d = await open(); return new Promise((res, rej) => {
@@ -79,6 +79,7 @@ function imgSrc(it){
   if (!urls.has(it.id)) urls.set(it.id, URL.createObjectURL(it.blob));
   return urls.get(it.id);
 }
+function setItemBlob(it, blob){ it.blob = blob; if (urls.has(it.id)) { URL.revokeObjectURL(urls.get(it.id)); urls.delete(it.id); } }
 const imgTag = (it, alt = "") => imgSrc(it) ? `<img src="${esc(imgSrc(it))}" alt="${esc(alt)}" loading="lazy">` : "";
 function loadImg(src){ return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("img")); i.src = typeof src === "string" ? src : URL.createObjectURL(src); }); }
 function draw(src, sx, sy, sw, sh, max){
@@ -203,6 +204,134 @@ async function llm(prompt, imageBlob){
   const out = parseJSON(text);
   if (!out) throw new AppErr("The AI’s answer wasn’t in the expected format. Try again.", "bad_json");
   return out;
+}
+
+/* ================= Image AI: product photos & try-on ================= */
+const canImageAI = (s = getSettings()) => (s.provider === "netlify" && !!s.code) || (s.provider === "gemini" && !!s.key);
+const b64ToBlob = (b64, mime) => { const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Blob([u], { type: mime || "image/png" }); };
+async function jpegB64(blob, max){ const img = await loadImg(blob); const c = draw(img, 0, 0, img.naturalWidth, img.naturalHeight, max); return blobToB64(await blobOf(c, .88)); }
+async function imageAI(prompt, blobs, aspectRatio = "3:4"){
+  const s = getSettings();
+  if (!canImageAI(s)) throw new AppErr("Product photos and try-on need Netlify AI (or a Gemini key). Switch in Settings.", "no_image_ai");
+  const images = [];
+  for (const [i, b] of blobs.entries()) images.push(await jpegB64(b, i === 0 && blobs.length > 1 ? 1280 : 900));
+  try {
+    if (s.provider === "netlify") {
+      const r = await fetch("/api/image", { method: "POST", headers: { "content-type": "application/json", "x-app-code": s.code }, body: JSON.stringify({ prompt, images, aspectRatio }) });
+      const j = await r.json().catch(() => null);
+      if (r.status === 401) throw new AppErr("The access code is wrong. Check it in Settings.", "auth");
+      if (r.status === 404) throw new AppErr("The image feature isn’t deployed yet. Upload the latest project folder to Netlify.", "no_fn");
+      if (r.status === 422) throw new AppErr("The image model declined this picture. Try another photo." + (j?.message ? ` (${j.message})` : ""), "refused");
+      if (r.status === 429) throw new AppErr("Netlify AI limit reached. Wait a minute, or check your Netlify credits.", "limit");
+      if (!r.ok) throw new AppErr(`Image generation failed (${r.status})${j?.message ? ": " + j.message : ""}.`, "http");
+      return b64ToBlob(j.image, j.mime);
+    }
+    // Gemini with your own key
+    for (const model of ["gemini-3.1-flash-image-preview", "gemini-2.5-flash-image"]) {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": s.key },
+        body: JSON.stringify({ contents: [{ role: "user", parts: [...images.map(data => ({ inline_data: { mime_type: "image/jpeg", data } })), { text: prompt }] }],
+          generationConfig: { responseModalities: ["IMAGE", "TEXT"], imageConfig: { aspectRatio } } }) });
+      const j = await r.json().catch(() => null);
+      if (r.status === 404) continue;
+      if (!r.ok) throw httpErr(r.status, j?.error?.message);
+      const part = (j?.candidates?.[0]?.content?.parts || []).find(p => p.inlineData || p.inline_data);
+      if (!part) throw new AppErr("The image model declined this picture. Try another photo.", "refused");
+      const d = part.inlineData || part.inline_data;
+      return b64ToBlob(d.data, d.mimeType || d.mime_type);
+    }
+    throw new AppErr("No image model is available for your Gemini key.", "model");
+  } catch (e) {
+    if (e instanceof AppErr) throw e;
+    throw new AppErr("Couldn’t reach the image service. Check your internet connection.", "network");
+  }
+}
+const describeItem = it => [it.color, it.material, it.pattern && it.pattern !== "solid" ? it.pattern : "", it.name].filter(Boolean).join(" ");
+const STUDIO_PROMPT = it => `This photo shows a ${describeItem(it)} (${it.category}). It may be crumpled, folded, rotated, partly hidden or worn by a person.
+Create a professional online-shop product photo of exactly this item:
+- the item alone, straightened and neatly laid out (or on an invisible ghost mannequin for tops, dresses and jackets), front view, centered, wrinkle-free
+- pure white background, soft even studio light, a subtle natural shadow
+- keep the exact color, fabric, texture, pattern, print, logos, buttons, stitching and proportions; do not invent or remove details
+- no person, no body parts, no hanger, no props, no text
+Portrait format, the whole item visible with some margin.`;
+const TRYON_PROMPT = pieces => `The first image shows a person. The other ${pieces.length === 1 ? "image shows a clothing item" : pieces.length + " images show clothing items"}: ${pieces.map((p, i) => `image ${i + 2}: ${describeItem(p)} (${p.category})`).join("; ")}.
+Create a photorealistic photo of the SAME person wearing ${pieces.length === 1 ? "this item" : "these items together as one outfit"}.
+- keep the person’s face, identity, hair, skin tone, body shape, pose and the background unchanged
+- ${pieces.length === 1 ? "replace only the matching part of their current outfit; keep the rest" : "replace their current clothes with these items; keep anything not covered by them plausible and neutral"}
+- keep each item’s exact color, fabric, pattern, print, logos and details, with a natural fit, drape and folds for this body
+- natural lighting matching the original photo, full body visible, no text`;
+
+const busy = new Set();     // item ids with a product photo being made
+async function makeProductPhoto(it, quiet){
+  if (busy.has(it.id)) return;
+  busy.add(it.id); renderRack();
+  try {
+    const src = it.origBlob || it.blob;
+    const out = await imageAI(STUDIO_PROMPT(it), [src], "3:4");
+    if (!it.origBlob) it.origBlob = it.blob;
+    setItemBlob(it, out); it.studio = true;
+    await idb.put("items", it);
+    if (!quiet) toast("Product photo ready");
+    return true;
+  } catch (e) { toast(e.message || "Product photo failed"); return false; }
+  finally { busy.delete(it.id); renderRack(); renderSaved(); }
+}
+async function makeProductPhotos(items){
+  let n = 0;
+  for (const it of items) { toast(`Creating product photo ${++n} of ${items.length} …`); if (!(await makeProductPhoto(it, true))) break; }
+  if (n) toast(items.length === 1 ? "Product photo ready" : "Product photos ready");
+}
+
+/* --- try-on --- */
+async function getMe(){ try { return (await idb.all("profile")).find(r => r.id === "me")?.blob || null; } catch { return null; } }
+function askForMe(then){
+  openSheet(`<h2>Your try-on photo</h2>
+    <p class="small muted">Upload one full-body photo of yourself: standing, facing the camera, good light, fitted clothes. It stays on this device and is only sent to the image AI when you try something on.</p>
+    <div class="row" style="margin-top:16px">
+      <label class="btn">${ic("camera")}Take photo<input type="file" accept="image/*" capture="user" id="meCam" hidden></label>
+      <label class="btn ghost">${ic("gallery")}Choose photo<input type="file" accept="image/*" id="meGal" hidden></label>
+    </div>
+    <p class="small muted" style="margin-top:14px">Only use photos of yourself, or of people who agreed.</p>`);
+  const onPick = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try { const img = await loadImg(f); const c = draw(img, 0, 0, img.naturalWidth, img.naturalHeight, 1600);
+      await idb.put("profile", { id: "me", blob: await blobOf(c, .9), updatedAt: Date.now() }); toast("Photo saved"); then?.(); }
+    catch { toast("This picture can’t be opened. Use a JPEG or PNG photo."); }
+  };
+  $("#meCam").onchange = onPick; $("#meGal").onchange = onPick;
+}
+async function tryOn(itemIds, look){
+  const byId = new Map(S.items.map(i => [i.id, i]));
+  const pieces = itemIds.map(id => byId.get(id)).filter(p => p?.blob).slice(0, 5);
+  if (!pieces.length) { toast("These items are no longer in your closet"); return; }
+  if (!canImageAI()) { toast("Try-on needs Netlify AI (or a Gemini key). Switch in Settings."); return; }
+  const me = await getMe();
+  if (!me) { askForMe(() => tryOn(itemIds, look)); return; }
+  openSheet(`<h2>Trying on …</h2><div class="status"><div class="spin"></div><div>Dressing you in ${pieces.length === 1 ? esc(pieces[0].name) : pieces.length + " pieces"}. This takes about 10–30 seconds.</div></div>`);
+  try {
+    const out = await imageAI(TRYON_PROMPT(pieces), [me, ...pieces.map(p => p.blob)], "3:4");
+    const url = URL.createObjectURL(out);
+    openSheet(`<h2>${esc(look?.title || pieces[0].name)}</h2>
+      <div class="tryon"><img src="${url}" alt="You wearing ${esc(pieces.map(p => p.name).join(", "))}"></div>
+      <p class="small muted" style="margin:10px 0 0">AI preview. Fit and small details can differ from reality.</p>
+      <div class="row" style="margin-top:14px">
+        ${look?.id ? `<button class="btn" id="toKeep">${ic("bookmark")}Keep with look</button>` : ""}
+        <button class="btn ghost" id="toShare">${ic("share")}Share</button>
+        <button class="btn ghost" id="toAgain">${ic("spark")}Again</button>
+      </div>`);
+    $("#toShare").onclick = async () => {
+      const file = new File([out], "try-on.png", { type: out.type || "image/png" });
+      try { if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: look?.title || "Try-on" }); else { download(out, "try-on.png"); toast("Image downloaded"); } }
+      catch (e) { if (e?.name !== "AbortError") { download(out, "try-on.png"); toast("Image downloaded"); } }
+    };
+    $("#toAgain").onclick = () => tryOn(itemIds, look);
+    if (look?.id) $("#toKeep").onclick = async () => {
+      const rec = S.outfits.find(o => o.id === look.id); if (!rec) return;
+      rec.tryOn = out; await idb.put("outfits", rec); renderSaved(); toast("Kept with the look"); closeSheet();
+    };
+  } catch (e) {
+    openSheet(`<h2>Try-on didn’t work</h2><div class="status">${esc(e.message || "Something went wrong.")}</div><div class="row"><button class="btn ghost" data-close>Close</button></div>`);
+  }
 }
 
 /* ================= Weather (Open-Meteo) ================= */
@@ -331,7 +460,7 @@ function renderRack(){
   $("#rackEmpty").hidden = all.length > 0;
   $("#rack").innerHTML = list.map(it => `
     <button class="gcard" data-id="${esc(it.id)}">
-      <div class="ph">${imgTag(it)}${itemScore(it.id) >= 2 ? `<span class="fav" aria-label="Favorite">${ic("heart")}</span>` : ""}</div>
+      <div class="ph ${it.studio ? "studio" : ""}">${imgTag(it)}${itemScore(it.id) >= 2 ? `<span class="fav" aria-label="Favorite">${ic("heart")}</span>` : ""}${busy.has(it.id) ? `<span class="busy"><span class="spin"></span>Product photo …</span>` : ""}</div>
       <div class="meta"><span class="label">${esc([it.category, it.color].filter(Boolean).join(" • "))}</span></div>
       <div class="nm">${esc(it.name || "Untitled")}</div>
     </button>`).join("") || (all.length ? `<p class="muted small" style="grid-column:1/-1">Nothing matches this filter.</p>` : "");
@@ -364,6 +493,11 @@ function openItem(id){
   let u = 0, d = 0; for (const f of S.feedback) if ((f.itemIds || []).includes(id)) f.vote > 0 ? u++ : d++;
   openSheet(`
     ${imgSrc(it) ? `<div class="hero">${imgTag(it)}</div>` : ""}
+    <div class="row" style="margin-top:12px">
+      <button class="btn soft" id="eStudio">${ic("spark")}${it.studio ? "New product photo" : "Make product photo"}</button>
+      ${it.origBlob ? `<button class="btn ghost" id="eSwap">${it.studio ? "Show original" : "Show product photo"}</button>` : ""}
+      <button class="btn soft" id="eTry">${ic("hanger")}Try on me</button>
+    </div>
     ${u + d ? `<p class="small muted" style="margin:10px 0 0">In ${u} liked and ${d} disliked ${u + d === 1 ? "outfit" : "outfits"}.</p>` : ""}
     ${itemForm(it, "e_")}
     <div class="row" style="margin-top:18px">
@@ -371,6 +505,16 @@ function openItem(id){
       <button class="btn ghost" data-close>Close</button>
       <button class="btn danger" id="eDel" style="margin-left:auto">Delete</button>
     </div>`);
+  $("#eStudio").onclick = async () => {
+    if (!canImageAI()) { toast("Product photos need Netlify AI (or a Gemini key). Switch in Settings."); return; }
+    $("#eStudio").disabled = true; $("#eStudio").innerHTML = `<span class="spin"></span>Creating …`;
+    if (await makeProductPhoto(it)) openItem(id); else $("#eStudio").disabled = false;
+  };
+  if ($("#eSwap")) $("#eSwap").onclick = async () => {
+    const cur = it.blob; setItemBlob(it, it.origBlob); it.origBlob = cur; it.studio = !it.studio;
+    await idb.put("items", it); renderRack(); renderSaved(); openItem(id);
+  };
+  $("#eTry").onclick = () => tryOn([id], null);
   $("#eSave").onclick = async () => {
     Object.assign(it, readForm("e_"));
     try { await idb.put("items", it); renderRack(); toast("Saved"); closeSheet(); } catch { toast("Couldn’t save"); }
@@ -449,6 +593,7 @@ function renderPending(){
   $("#pendCount").textContent = S.pending.length;
   $("#saveLabel").textContent = n > 1 ? `Save ${n} items to closet` : "Save to closet";
   $("#pendingActions").hidden = !S.pending.length; $("#savePending").hidden = !S.pending.length;
+  $("#studioOpt").hidden = !S.pending.length || !canImageAI();
 }
 // Tap a box to select it; drag the selected box to move it, drag a corner to resize. The crop updates on release.
 function selectBox(i, scroll){
@@ -510,9 +655,11 @@ $("#savePending").onclick = async () => {
     catch { toast("Your device storage is full. Delete some old items."); break; }
   }
   btn.disabled = false;
+  const fresh = S.items.slice(0, ok), auto = $("#autoStudio")?.checked && canImageAI();
   resetAdd(); renderRack();
   toast(`${ok} ${ok === 1 ? "item" : "items"} added to your closet`);
   go("schrank");
+  if (auto && fresh.length) makeProductPhotos(fresh);
 };
 
 /* ================= Likes & learning ================= */
@@ -604,7 +751,7 @@ ${closet}`;
     out.innerHTML = `<div class="reshead"><h2 class="headline">Curated from your closet</h2><span class="label" style="color:var(--accent-deep)">${outs.length} ${outs.length === 1 ? "look" : "looks"} ready</span></div>` +
       (res.missing ? `<p class="missing"><strong>Missing from your closet:</strong> ${esc(res.missing)}</p>` : "") +
       outs.map((o, i) => outfitCard(o, ctx,
-        `<button class="btn" data-save="${i}">${ic("bookmark")}<span>Save look</span></button><button class="btn ghost" data-share-res="${i}">${ic("share")}Share</button>`, i)).join("") +
+        `<button class="btn" data-save="${i}">${ic("bookmark")}<span>Save look</span></button><button class="btn ghost" data-share-res="${i}">${ic("share")}Share</button></div><div class="row" style="margin-top:8px"><button class="btn soft" data-tryon-res="${i}">${ic("hanger")}Try on me</button>`, i)).join("") +
       `<button class="btn ghost block" id="againBtn">${ic("spark")}Different suggestions</button>`;
     $("#ctxPanel").open = false;
     out.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -612,6 +759,8 @@ ${closet}`;
   } catch (e) { status(st, esc(e.message || "That didn’t work.")); }
   finally { btn.disabled = false; $("#askBtn").disabled = false; }
 }
+const tryUrls = new WeakMap();
+function tryOnUrl(o){ if (!tryUrls.has(o.tryOn)) tryUrls.set(o.tryOn, URL.createObjectURL(o.tryOn)); return tryUrls.get(o.tryOn); }
 function outfitCard(o, ctx, actions, idx){
   const byId = new Map(S.items.map(i => [i.id, i]));
   const pieces = (o.itemIds || []).map(id => byId.get(id)).filter(Boolean);
@@ -620,6 +769,7 @@ function outfitCard(o, ctx, actions, idx){
     <div class="top"><span class="eyebrow">${idx == null ? "" : `Look ${String(idx + 1).padStart(2, "0")} · `}${esc(kind)}</span>${voteButtons(o.itemIds || [])}</div>
     <h2>${esc(o.title)}</h2>
     ${ctx ? `<div class="ctxline">${esc([idx == null ? "" : ctx.occasion, ctx.place, ctx.weather].filter(Boolean).join(" · "))}</div>` : ""}
+    ${o.tryOn instanceof Blob ? `<div class="tryon small-tryon"><img src="${tryOnUrl(o)}" alt="You wearing this look"></div>` : ""}
     <div class="pieces">${pieces.map(p => `<figure><div class="ph">${imgTag(p, p.name)}</div><figcaption><span class="label">${esc(p.category || "")}</span><span class="pn">${esc(p.name)}</span></figcaption></figure>`).join("") || `<p class="muted small">The items in this look are no longer in your closet.</p>`}</div>
     ${o.why || o.tip ? `<div class="why">${ic("bulb")}<div>${o.why ? `<p>${esc(o.why)}</p>` : ""}${o.tip ? `<p class="tip">${esc(o.tip)}</p>` : ""}</div></div>` : ""}
     <div class="row">${actions}</div></article>`;
@@ -633,6 +783,7 @@ $("#results").addEventListener("click", async e => {
     catch { sv.disabled = false; toast("Couldn’t save the outfit"); }
   }
   const sh = e.target.closest("[data-share-res]"); if (sh) shareOutfit(S.lastResults[sh.dataset.shareRes]);
+  const tr = e.target.closest("[data-tryon-res]"); if (tr) tryOn(S.lastResults[tr.dataset.tryonRes].itemIds, S.lastResults[tr.dataset.tryonRes]);
 });
 
 /* ================= Saved ================= */
@@ -641,12 +792,13 @@ function renderSaved(){
   $("#savedCount").textContent = list.length ? list.length + (list.length === 1 ? " look" : " looks") : "";
   $("#savedEmpty").hidden = list.length > 0;
   $("#savedList").innerHTML = list.map(o => outfitCard(o, o.context,
-    `<button class="btn ghost" data-share="${esc(o.id)}">${ic("share")}Share</button><button class="btn danger" data-del="${esc(o.id)}">Remove</button>`)).join("");
+    `<button class="btn soft" data-tryon="${esc(o.id)}">${ic("hanger")}Try on me</button><button class="btn ghost" data-share="${esc(o.id)}">${ic("share")}Share</button><button class="btn danger" data-del="${esc(o.id)}">Remove</button>`)).join("");
 }
 $("#savedList").addEventListener("click", async e => {
   const d = e.target.closest("[data-del]");
   if (d) { await idb.del("outfits", d.dataset.del); S.outfits = S.outfits.filter(o => o.id !== d.dataset.del); renderSaved(); toast("Removed"); }
   const sh = e.target.closest("[data-share]"); if (sh) shareOutfit(S.outfits.find(o => o.id === sh.dataset.share));
+  const tr = e.target.closest("[data-tryon]"); if (tr) { const o = S.outfits.find(x => x.id === tr.dataset.tryon); if (o) tryOn(o.itemIds || [], o); }
 });
 
 /* ================= Share an outfit as an image ================= */
@@ -705,6 +857,10 @@ function openSettings(){
     </div>
     <div id="sStatus"></div>
     <hr>
+    <h2>Try-on photo</h2>
+    <p class="small muted" id="meInfo">A full-body photo of you, used to show clothes on you. It stays on this device.</p>
+    <div class="row"><button class="btn ghost" id="meSet">${ic("camera")}Set photo</button><button class="btn danger" id="meDel" hidden>Delete photo</button></div>
+    <hr>
     <h2>Backup</h2>
     <p class="small muted">Your data lives only on this device. Back it up now and then, for example before you switch phones.</p>
     <div class="row">
@@ -734,18 +890,22 @@ function openSettings(){
     try { await llm('Reply with only this JSON: {"ok": true}'); status($("#sStatus"), "Connection works."); }
     catch (e) { status($("#sStatus"), esc(e.message)); }
   };
+  getMe().then(b => { if (b) { $("#meInfo").innerHTML = `<img src="${URL.createObjectURL(b)}" alt="Your try-on photo" style="width:72px;height:96px;object-fit:cover;border-radius:4px;float:left;margin-right:12px">Your try-on photo is set. It stays on this device.`; $("#meSet").lastChild.textContent = "Replace photo"; $("#meDel").hidden = false; } });
+  $("#meSet").onclick = () => askForMe(() => openSettings());
+  $("#meDel").onclick = async () => { await idb.del("profile", "me"); toast("Photo deleted"); openSettings(); };
   $("#sExport").onclick = exportData;
   $("#sImport").onchange = async e => { const f = e.target.files[0]; e.target.value = ""; if (f) importData(f); };
   $("#sWipe").onclick = async () => {
     if (!confirm("Delete all items, outfits and ratings? This can’t be undone.")) return;
-    for (const s of ["items","outfits","feedback"]) await idb.clear(s);
+    for (const s of ["items","outfits","feedback","profile"]) await idb.clear(s);
     urls.forEach(u => URL.revokeObjectURL(u)); urls.clear();
     S.items = []; S.outfits = []; S.feedback = []; renderAll(); closeSheet(); toast("All data deleted");
   };
 }
 async function exportData(){
-  const items = await Promise.all(S.items.map(async ({ blob, ...rest }) => ({ ...rest, image: blob ? await blobToDataURL(blob) : null })));
-  const data = { app: "wardrobe", version: 1, exportedAt: new Date().toISOString(), items, outfits: S.outfits, feedback: S.feedback };
+  const items = await Promise.all(S.items.map(async ({ blob, origBlob, ...rest }) => ({ ...rest, image: blob ? await blobToDataURL(blob) : null, orig: origBlob ? await blobToDataURL(origBlob) : null })));
+  const outfits = await Promise.all(S.outfits.map(async ({ tryOn, ...rest }) => ({ ...rest, tryOnImage: tryOn instanceof Blob ? await blobToDataURL(tryOn) : null })));
+  const data = { app: "wardrobe", version: 2, exportedAt: new Date().toISOString(), items, outfits, feedback: S.feedback };
   download(new Blob([JSON.stringify(data)], { type: "application/json" }), `wardrobe-backup-${new Date().toISOString().slice(0, 10)}.json`);
 }
 // Backups from the German version ("garderobe") are accepted; their categories are translated.
@@ -756,11 +916,12 @@ async function importData(file){
   try { j = JSON.parse(await file.text()); if (j.app !== "wardrobe" && j.app !== "garderobe") throw 0; }
   catch { toast("This file isn’t a Wardrobe backup."); return; }
   try {
-    for (const { image, ...it } of j.items || []) {
+    for (const { image, orig, ...it } of j.items || []) {
+      if (orig) it.origBlob = await (await fetch(orig)).blob();
       it.category = DE_CATS[it.category] || it.category; it.formality = DE_FORMAL[it.formality] || it.formality;
       await idb.put("items", { ...it, blob: image ? await (await fetch(image)).blob() : null });
     }
-    for (const o of j.outfits || []) await idb.put("outfits", o);
+    for (const { tryOnImage, ...o } of j.outfits || []) await idb.put("outfits", { ...o, ...(tryOnImage ? { tryOn: await (await fetch(tryOnImage)).blob() } : {}) });
     for (const f of j.feedback || []) await idb.put("feedback", f);
     urls.forEach(u => URL.revokeObjectURL(u)); urls.clear();
     await loadAll(); closeSheet(); toast(`Restored ${(j.items || []).length} items`);

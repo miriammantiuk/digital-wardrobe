@@ -2,8 +2,9 @@
   "name": "wardrobe",
   "private": true,
   "type": "module",
-  "description": "Wardrobe – digital closet with AI outfit suggestions",
+  "description": "Wardrobe \u2013 digital closet with AI outfit suggestions",
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.14.0"
+    "@anthropic-ai/sdk": "^1.14.0",
+    "@google/genai": "^3.6.1"
   }
 }

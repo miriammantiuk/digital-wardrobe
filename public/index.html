@@ -163,6 +163,17 @@ label.f{display:block;margin:16px 0 6px;font:500 11px/14px var(--sans);letter-sp
 .capbtn svg{width:24px;height:24px}
 .actionbar .btn{flex:1;min-height:52px}
 
+.studio-opt{display:flex;gap:12px;align-items:flex-start;margin-top:18px;padding:12px 14px;border:1px solid var(--hair);border-radius:var(--r-lg);background:var(--card);font-size:14px;line-height:20px;cursor:pointer}
+.studio-opt input{accent-color:var(--accent);width:18px;height:18px;margin:1px 0 0;flex:none}
+.gcard .ph.studio{background:#FFFFFF}
+.gcard .ph.studio img{object-fit:contain}
+.gcard .busy{position:absolute;inset:auto 8px 8px 8px;display:flex;gap:8px;align-items:center;justify-content:center;background:color-mix(in srgb,var(--bg) 92%,transparent);border-radius:999px;padding:6px 10px;font:500 11px/14px var(--sans);letter-spacing:.06em;text-transform:uppercase}
+.btn .spin{border-color:rgba(255,255,255,.4);border-top-color:currentColor}
+.tryon{border-radius:var(--r-lg);overflow:hidden;background:var(--stone);margin-top:6px}
+.tryon img{width:100%;max-height:70vh;object-fit:contain}
+.small-tryon{margin:0 0 10px}
+.small-tryon img{max-height:420px;object-fit:cover}
+
 /* stylist */
 .ask{display:flex;gap:12px;align-items:flex-start;background:var(--stone);border:1px solid var(--hair);border-radius:var(--r-lg);padding:14px 14px 14px 16px}
 .ask svg.spark{color:var(--accent);margin-top:2px}
@@ -311,6 +322,7 @@ nav.tabs button[aria-current="page"]{color:var(--accent)}
       <button class="linkbtn" id="discardPending">Discard</button>
     </div>
     <div id="pending" class="tray"></div>
+    <label class="studio-opt" id="studioOpt" hidden><input type="checkbox" id="autoStudio" checked><span><strong>Make product photos</strong><br><span class="muted">Straightened, wrinkle-free, on white – like an online shop. Uses AI credits.</span></span></label>
     <div class="actionbar">
       <label class="capbtn" aria-label="Choose from gallery"><svg class="i"><use href="#i-gallery"/></svg><input type="file" accept="image/*" id="galIn" hidden></label>
       <label class="capbtn cam" aria-label="Take a photo"><svg class="i"><use href="#i-camera"/></svg><input type="file" accept="image/*" capture="environment" id="camIn" hidden></label>

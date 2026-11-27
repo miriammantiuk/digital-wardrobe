@@ -6,6 +6,8 @@ Photograph your clothes, shoes and bags. The AI recognizes every item, even when
 - **Your data stays with you:** photos, outfits and ratings are stored only on your device.
 - **Live weather:** by city or current location, for today, tomorrow or the day after, from [Open-Meteo](https://open-meteo.com). It's free and needs no account.
 - **AI of your choice:** Claude (Anthropic), Google Gemini (free tier) or OpenRouter (many models, including open source).
+- **Product photos:** turns a crumpled or rotated snapshot into a straight, wrinkle-free photo on white, like an online shop (the original is kept).
+- **Try it on:** upload one full-body photo of yourself and see a look or a single piece on you (AI preview).
 - **Learns your taste:** liked combinations and favorite pieces are favored, and disliked combinations never come back.
 - **Share outfits:** send an outfit as an image collage via WhatsApp, Instagram and so on.
 - **Extras:** backup and restore as a file, °C/km/h or °F/mph, and it works offline for browsing your closet.
@@ -28,12 +30,13 @@ The project has two parts:
 |---|---|
 | `public/` | The app itself (static files) |
 | `netlify/functions/ai.mjs` | A small server function at `/api/ai` that calls Claude through **Netlify AI Gateway**, so phones need no API key |
+| `netlify/functions/image.mjs` | `/api/image`: product photos and try-on with Google's Gemini image model through the AI Gateway |
 
-**Deploy:** drag the **whole project folder** (the one containing `netlify.toml` and `package.json`) onto your project's **Deploys** page on Netlify. Netlify installs the dependency, builds the function and publishes `public/`. In the deploy log you should see one function, `ai`.
+**Deploy:** drag the **whole project folder** (the one containing `netlify.toml` and `package.json`) onto your project's **Deploys** page on Netlify. Netlify installs the dependency, builds the function and publishes `public/`. In the deploy log you should see two functions, `ai` and `image`. Use the drop zone on the **Deploys** page, not the agent prompt box (an agent run costs credits and may change files).
 
 **Access code:** the function only answers requests that carry the access code stored in the Netlify environment variable `APP_ACCESS_CODE` (Project configuration → Environment variables). Without it, anyone who knows your address could use up your credits. Open the app once with `https://YOUR-SITE.netlify.app/#code=YOUR_CODE` on each device; the app remembers the code and removes it from the address bar. To lock everyone out, change the variable and redeploy.
 
-**Costs:** AI Gateway usage is paid from your Netlify credits (Free plan: a monthly credit allowance; $1 of model usage = 180 credits). One photo scan or outfit request with Claude Sonnet is roughly 1 cent. To spend less, set the environment variable `AI_MODEL` to a cheaper Claude model. Check usage under **Team → Usage**.
+**Costs:** AI Gateway usage is paid from your Netlify credits (Free plan: a monthly credit allowance; $1 of model usage = 180 credits). One photo scan or outfit request with Claude Sonnet is roughly 1 cent. To spend less, set the environment variable `AI_MODEL` to a cheaper Claude model. Product photos and try-on images cost noticeably more than text requests (a few cents each); `IMAGE_MODEL` overrides the image model. Check usage under **Team → Usage**.
 
 You can still use your own API key instead (Claude, Gemini or OpenRouter) in the app's Settings.
 
@@ -85,6 +88,7 @@ Everything is stored locally in the browser on each device. That means:
 | `public/manifest.webmanifest` | App name, colors, icons |
 | `public/icon-*.png`, `public/apple-touch-icon.png` | App icons |
 | `netlify/functions/ai.mjs` | AI endpoint via Netlify AI Gateway |
+| `netlify/functions/image.mjs` | Image endpoint (product photos, try-on) |
 | `netlify.toml`, `package.json` | Netlify build settings and dependency |
 
 ## Test locally

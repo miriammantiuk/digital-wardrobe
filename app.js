@@ -5,6 +5,7 @@
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ic = n => `<svg class="i"><use href="#i-${n}"/></svg>`;
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 
 const CATS = ["Top","Knitwear","Pants","Skirt","Dress","Jacket & Coat","Shoes","Bag","Accessory"];
@@ -76,11 +77,23 @@ function draw(src, sx, sy, sw, sh, max){
 const blobOf = (c, q = .86) => new Promise(r => c.toBlob(r, "image/jpeg", q));
 const blobToDataURL = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
 const blobToB64 = async b => (await blobToDataURL(b)).split(",")[1];
-function cropBox(canvas, box){
+// Turns the model's box into fractions of the photo (0–1). Accepts fractions, 0–1000 scales and pixels.
+function normBox(canvas, box){
   const W = canvas.width, H = canvas.height;
   let [x, y, w, h] = (Array.isArray(box) && box.length === 4 ? box : [0, 0, 1, 1]).map(Number);
-  if (![x, y, w, h].every(Number.isFinite) || w <= 0.02 || h <= 0.02) [x, y, w, h] = [0, 0, 1, 1];
-  if (x > 1.5 || y > 1.5 || w > 1.5 || h > 1.5){ x /= W; y /= H; w /= W; h /= H; }   // model answered in pixels
+  if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0) return [0, 0, 1, 1];
+  if (Math.max(x, y, w, h) > 1.5) {
+    const px = x + w <= W * 1.02 && y + h <= H * 1.02;                    // fits the photo in pixels?
+    const k = !px && Math.max(x + w, y + h) <= 1000 ? [1000, 1000] : [W, H]; // else a 0–1000 scale
+    x /= k[0]; y /= k[1]; w /= k[0]; h /= k[1];
+  }
+  x = Math.max(0, Math.min(1, x)); y = Math.max(0, Math.min(1, y));
+  w = Math.min(1 - x, w); h = Math.min(1 - y, h);
+  return w < .02 || h < .02 ? [0, 0, 1, 1] : [x, y, w, h];
+}
+function cropBox(canvas, nb){
+  const W = canvas.width, H = canvas.height;
+  let [x, y, w, h] = nb;
   const p = .04; x = Math.max(0, x - p); y = Math.max(0, y - p); w = Math.min(1 - x, w + 2 * p); h = Math.min(1 - y, h + 2 * p);
   return draw(canvas, x * W, y * H, w * W, h * H, 900);
 }
@@ -203,10 +216,25 @@ async function loadWeather(useGps){
   }
 }
 function renderWxCard(){
-  const w = S.weather; if (!w) return;
+  const w = S.weather; if (!w) { renderCtx(); return; }
   $("#wxCard").innerHTML = `<div class="wxcard"><div class="t">${w.min}–${w.max}°</div><div class="d"><strong>${esc(w.cond)}</strong> ${esc(w.day.toLowerCase())} in ${esc(w.label)}<br>
     <span class="muted">${w.rain != null ? `${w.rain}% chance of rain, ` : ""}wind up to ${w.wind} ${w.wu}</span></div></div>`;
+  renderCtx();
 }
+// The dark chips under the question summarize what the stylist will take into account.
+function renderCtx(){
+  const el = $("#ctxRow"); if (!el) return;
+  const w = S.weather, chips = [];
+  if (w && !S.wxManual) chips.push(["cloud", `${w.max}° · ${w.cond}`]);
+  else if (S.wxManual) chips.push(["cloud", `${$("#temp").value}° · ${S.wx || "Weather"}`]);
+  else chips.push(["cloud", "Add weather", true]);
+  const occ = $("#occFree").value.trim() || S.occ;
+  chips.push(["bag", occ || "Add occasion", !occ]);
+  const place = $("#place").value.trim() || (w && !w.gps ? w.label : w ? "Near me" : "");
+  if (place) chips.push(["pin", place]);
+  el.innerHTML = chips.map(([i, t, empty]) => `<button class="ctx ${empty ? "empty-ctx" : ""}" data-open-ctx>${ic(i)}${esc(t)}</button>`).join("");
+}
+document.addEventListener("click", e => { if (e.target.closest("[data-open-ctx]")) { const d = $("#ctxPanel"); d.open = true; d.scrollIntoView({ behavior: "smooth", block: "start" }); } });
 function setTempSlider(v){
   const t = $("#temp");
   if (imperial()) { t.min = 14; t.max = 100; } else { t.min = -10; t.max = 38; }
@@ -222,6 +250,7 @@ function weatherText(){
 /* ================= Navigation & chips ================= */
 function go(v){
   for (const s of ["schrank","add","find","saved"]) $("#v-" + s).hidden = s !== v;
+  $("#pageTitle").textContent = $("#v-" + v).dataset.title || "Closet";
   document.querySelectorAll("nav.tabs button").forEach(b => b.dataset.go === v ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
   scrollTo(0, 0);
   if (v === "find" && !S.weather && $("#city").value.trim()) loadWeather(false);
@@ -234,16 +263,17 @@ function chipGroup(el, values, get, set, toggle = true){
   el.innerHTML = values.map(v => `<button class="chip" aria-pressed="${get() === v}" data-v="${esc(v)}">${esc(v)}</button>`).join("");
   el.onclick = e => { const b = e.target.closest(".chip"); if (!b) return; set(toggle && get() === b.dataset.v ? null : b.dataset.v); chipGroup(el, values, get, set, toggle); };
 }
-const renderWxChips = () => chipGroup($("#wxChips"), WXC, () => S.wx, v => { S.wx = v; S.wxManual = true; });
+const renderWxChips = () => chipGroup($("#wxChips"), WXC, () => S.wx, v => { S.wx = v; S.wxManual = true; renderCtx(); });
 chipGroup($("#catChips"), ["All", ...CATS], () => S.cat, v => { S.cat = v; renderRack(); }, false);
-chipGroup($("#occChips"), OCC, () => S.occ, v => S.occ = v);
+chipGroup($("#occChips"), OCC, () => S.occ, v => { S.occ = v; renderCtx(); });
 chipGroup($("#dayChips"), DAYS, () => DAYS[S.day], v => {
   S.day = DAYS.indexOf(v);
   if (S.weather?.gps) loadWeather(true); else if ($("#city").value.trim()) loadWeather(false);
 }, false);
 renderWxChips();
 setTempSlider(getSettings().units === "imperial" ? 61 : 16);
-$("#temp").oninput = e => { $("#tempOut").textContent = e.target.value + " " + TU(); S.wxManual = true; };
+$("#temp").oninput = e => { $("#tempOut").textContent = e.target.value + " " + TU(); S.wxManual = true; renderCtx(); };
+for (const id of ["occFree", "place"]) $("#" + id).addEventListener("input", () => renderCtx());
 $("#q").oninput = e => { S.q = e.target.value.trim().toLowerCase(); renderRack(); };
 $("#city").value = getSettings().city;
 $("#city").addEventListener("change", () => loadWeather(false));
@@ -254,20 +284,20 @@ $("#locBtn").onclick = () => { $("#city").value = ""; loadWeather(true); };
 function itemScore(id){ let s = 0; for (const f of S.feedback) if ((f.itemIds || []).includes(id)) s += f.vote; return s; }
 function renderRack(){
   const all = S.items;
-  $("#count").textContent = all.length ? all.length + (all.length === 1 ? " item" : " items") : "";
+  $("#count").textContent = all.length + (all.length === 1 ? " Item" : " Items");
+  const favs = all.filter(it => itemScore(it.id) >= 2).length;
+  $("#favCount").hidden = !favs; $("#favCount").textContent = favs + (favs === 1 ? " favorite" : " favorites");
   const list = all.filter(it => (S.cat === "All" || it.category === S.cat) &&
     (!S.q || [it.name, it.category, it.color, it.material, it.pattern, it.formality, ...(it.tags || []), it.notes].join(" ").toLowerCase().includes(S.q)));
   $("#rackEmpty").hidden = all.length > 0;
   $("#rack").innerHTML = list.map(it => `
-    <button class="tag" data-id="${esc(it.id)}">
-      ${itemScore(it.id) >= 2 ? '<span class="heart" aria-label="Favorite">♥</span>' : ""}
-      <div class="ph">${imgTag(it)}</div>
+    <button class="gcard" data-id="${esc(it.id)}">
+      <div class="ph">${imgTag(it)}${itemScore(it.id) >= 2 ? `<span class="fav" aria-label="Favorite">${ic("heart")}</span>` : ""}</div>
+      <div class="meta"><span class="label">${esc([it.category, it.color].filter(Boolean).join(" • "))}</span></div>
       <div class="nm">${esc(it.name || "Untitled")}</div>
-      <div class="meta">${esc([it.color, it.material].filter(Boolean).join(", "))}</div>
-      <span class="stub">${esc(it.category || "–")}</span>
-    </button>`).join("") || (all.length ? `<p class="muted">Nothing matches this filter.</p>` : "");
+    </button>`).join("") || (all.length ? `<p class="muted small" style="grid-column:1/-1">Nothing matches this filter.</p>` : "");
 }
-$("#rack").onclick = e => { const t = e.target.closest(".tag"); if (t) openItem(t.dataset.id); };
+$("#rack").onclick = e => { const t = e.target.closest(".gcard"); if (t) openItem(t.dataset.id); };
 
 function itemForm(it, p){
   const opt = (arr, v) => arr.map(a => `<option ${a === v ? "selected" : ""}>${esc(a)}</option>`).join("");
@@ -334,7 +364,8 @@ async function handlePhoto(file){
   let img; try { img = await loadImg(file); } catch { status(st, "This picture can’t be opened. Use a JPEG or PNG photo."); return; }
   const full = draw(img, 0, 0, img.naturalWidth, img.naturalHeight, 1568);
   S.fullCanvas = full;
-  $("#photoPrev").hidden = false; $("#photoPrev img").src = full.toDataURL("image/jpeg", .8);
+  $("#photoPrev").hidden = false; $("#capHint").hidden = true; $("#boxes").innerHTML = ""; $("#foundBadge").hidden = true;
+  $("#photoPrev img").src = full.toDataURL("image/jpeg", .8);
   if (!getSettings().key) { status(st, `Without an API key you fill in the details yourself. <a href="#" data-open-settings>Set up a key</a>`); manualPending(); return; }
   status(st, "The AI is looking for the individual items …", true);
   try {
@@ -345,8 +376,8 @@ async function handlePhoto(file){
       meta: { name: String(f.name), category: CATS.includes(f.category) ? f.category : "Top", color: String(f.color || ""), material: String(f.material || ""),
               pattern: String(f.pattern || ""), formality: FORMAL.includes(f.formality) ? f.formality : "casual", warmth: Math.min(5, Math.max(1, Number(f.warmth) || 3)),
               waterproof: !!f.waterproof, season: Array.isArray(f.season) ? f.season.map(String) : [], tags: Array.isArray(f.tags) ? f.tags.map(String) : [] },
-      canvas: cropBox(full, f.box), include: true, useFull: false }));
-    status(st, `Found ${S.pending.length} ${S.pending.length === 1 ? "item" : "items"}. Check the names and crops, then add them to your closet.`);
+      nbox: normBox(full, f.box), include: true, useFull: false })).map(p => ({ ...p, canvas: cropBox(full, p.nbox) }));
+    status(st, `Check the names and crops below, then save them to your closet.`);
     renderPending();
   } catch (e) { status(st, esc(e.message || "Recognition failed.")); manualPending(); }
 }
@@ -357,26 +388,34 @@ function manualPending(){
 function renderPending(){
   $("#pending").innerHTML = S.pending.map((p, i) => {
     const c = p.useFull || !p.canvas ? S.fullCanvas : p.canvas;
-    return `<div class="pcard ${p.include ? "" : "off"}" data-i="${i}">
-      <div class="ph"><img alt="" src="${c.toDataURL("image/jpeg", .75)}"></div>
-      <div class="fields">
-        <input class="input" data-k="name" value="${esc(p.meta.name)}" placeholder="Name, e.g. White sneakers" aria-label="Name">
-        <select class="input" data-k="category" aria-label="Category">${CATS.map(c => `<option ${c === p.meta.category ? "selected" : ""}>${c}</option>`).join("")}</select>
-        <div class="small muted">${esc([p.meta.color, p.meta.material, p.meta.formality].filter(Boolean).join(", "))}</div>
-        <div class="tiny">
-          <label><input type="checkbox" data-k="include" ${p.include ? "checked" : ""}> Include</label>
-          ${p.canvas ? `<label><input type="checkbox" data-k="useFull" ${p.useFull ? "checked" : ""}> Use whole photo</label>` : ""}
-        </div>
-      </div></div>`;
+    return `<article class="pcard ${p.include ? "" : "off"}" data-i="${i}">
+      <div class="ph"><img alt="" src="${c.toDataURL("image/jpeg", .75)}"><span class="num">${i + 1}</span>
+        <label class="inc" aria-label="Include item ${i + 1}">${ic("check")}<input type="checkbox" data-k="include" ${p.include ? "checked" : ""}></label></div>
+      <input class="input nmi" data-k="name" value="${esc(p.meta.name)}" placeholder="Name, e.g. White sneakers" aria-label="Name">
+      <select class="input" data-k="category" aria-label="Category">${CATS.map(c => `<option ${c === p.meta.category ? "selected" : ""}>${c}</option>`).join("")}</select>
+      <div class="tags">${[p.meta.color, p.meta.material, p.meta.formality].filter(Boolean).map(t => `<span>${esc(t)}</span>`).join("")}</div>
+      ${p.canvas ? `<label class="tiny"><input type="checkbox" data-k="useFull" ${p.useFull ? "checked" : ""}> Use whole photo</label>` : ""}
+    </article>`;
   }).join("");
-  $("#pendingActions").hidden = !S.pending.length;
+  const n = S.pending.filter(p => p.include).length, boxed = S.pending.filter(p => p.nbox);
+  $("#boxes").innerHTML = S.pending.map((p, i) => p.nbox && p.include ? `<button class="bbox ${i === 0 ? "on" : ""}" data-box="${i}" style="left:${p.nbox[0] * 100}%;top:${p.nbox[1] * 100}%;width:${p.nbox[2] * 100}%;height:${p.nbox[3] * 100}%" aria-label="Item ${i + 1}"><span><b>${i + 1}</b>${esc(p.meta.category)}</span></button>` : "").join("");
+  $("#foundBadge").hidden = !boxed.length; $("#foundBadge").textContent = `${boxed.length} ${boxed.length === 1 ? "piece" : "pieces"} found`;
+  $("#pendCount").textContent = S.pending.length;
+  $("#saveLabel").textContent = n > 1 ? `Save ${n} items to closet` : "Save to closet";
+  $("#pendingActions").hidden = !S.pending.length; $("#savePending").hidden = !S.pending.length;
 }
+$("#boxes").addEventListener("click", e => {
+  const b = e.target.closest("[data-box]"); if (!b) return;
+  document.querySelectorAll(".bbox").forEach(x => x.classList.toggle("on", x === b));
+  $(`.pcard[data-i="${b.dataset.box}"]`)?.scrollIntoView({ behavior: "smooth", inline: "start", block: "nearest" });
+});
 $("#pending").addEventListener("input", e => {
   const card = e.target.closest(".pcard"); if (!card) return; const p = S.pending[card.dataset.i]; const k = e.target.dataset.k;
   if (k === "include" || k === "useFull") { p[k] = e.target.checked; renderPending(); } else if (k) p.meta[k] = e.target.value;
 });
 $("#discardPending").onclick = resetAdd;
-function resetAdd(){ S.pending = []; S.fullCanvas = null; $("#pending").innerHTML = ""; $("#pendingActions").hidden = true; $("#photoPrev").hidden = true; status($("#addStatus"), ""); }
+function resetAdd(){ S.pending = []; S.fullCanvas = null; $("#pending").innerHTML = ""; $("#boxes").innerHTML = ""; $("#pendingActions").hidden = true; $("#savePending").hidden = true;
+  $("#photoPrev").hidden = true; $("#capHint").hidden = false; status($("#addStatus"), ""); }
 $("#savePending").onclick = async () => {
   const todo = S.pending.filter(p => p.include);
   if (!todo.length) { toast("Select at least one item"); return; }
@@ -400,7 +439,7 @@ function sig(ids){ const s = [...ids].sort().join("|"); let h = 5381; for (let i
 function voteOf(ids){ return S.feedback.find(f => f.id === sig(ids))?.vote || 0; }
 function voteButtons(ids){
   const v = voteOf(ids), k = esc(ids.join(","));
-  return `<span class="vote"><button class="vbtn up" aria-pressed="${v === 1}" data-vote="1" data-ids="${k}" aria-label="Like">👍</button><button class="vbtn down" aria-pressed="${v === -1}" data-vote="-1" data-ids="${k}" aria-label="Dislike">👎</button></span>`;
+  return `<span class="vote"><button class="vbtn up" aria-pressed="${v === 1}" data-vote="1" data-ids="${k}" aria-label="Like">${ic("thumb-up")}</button><button class="vbtn down" aria-pressed="${v === -1}" data-vote="-1" data-ids="${k}" aria-label="Dislike">${ic("thumb-down")}</button></span>`;
 }
 async function castVote(btn){
   const ids = btn.dataset.ids.split(",").filter(Boolean); if (!ids.length) return;
@@ -422,8 +461,8 @@ function refreshVotes(){
 }
 function renderLearn(){
   const up = S.feedback.filter(f => f.vote > 0).length, dn = S.feedback.filter(f => f.vote < 0).length;
-  $("#learn").textContent = up + dn ? `Suggestions take ${up + dn} ${up + dn === 1 ? "rating" : "ratings"} into account (${up} 👍, ${dn} 👎).`
-    : "Rate suggestions with 👍 or 👎. The more you rate, the better they match your taste.";
+  $("#learn").textContent = up + dn ? `Your stylist has learned from ${up + dn} ${up + dn === 1 ? "rating" : "ratings"} (${up} liked, ${dn} disliked).`
+    : "Like or dislike looks. The more you rate, the better they match your taste.";
 }
 function prefsText(){
   if (!S.feedback.length) return "No ratings yet.";
@@ -440,6 +479,8 @@ function prefsText(){
 
 /* ================= Outfit suggestions ================= */
 $("#findBtn").onclick = () => suggest();
+$("#askBtn").onclick = () => suggest();
+$("#wish").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); suggest(); } });
 async function suggest(){
   const st = $("#findStatus"), out = $("#results");
   if (S.items.length < 2) { status(st, "Add a few items to your closet first so outfits are possible."); return; }
@@ -469,8 +510,8 @@ Reply with ONLY JSON: {"outfits":[{"title":"short name","itemIds":["i1","i2"],"w
 
 Closet (id | name | category | color | material | pattern | style | warmth | rainproof | season | keywords):
 ${closet}`;
-  const btn = $("#findBtn"); btn.disabled = true; out.innerHTML = "";
-  status(st, "The AI is putting outfits together …", true);
+  const btn = $("#findBtn"); btn.disabled = true; $("#askBtn").disabled = true; out.innerHTML = "";
+  status(st, "Your stylist is curating looks from your closet …", true);
   try {
     const res = await llm(prompt);
     const outs = (Array.isArray(res?.outfits) ? res.outfits : []).map(o => ({ title: String(o.title || "Outfit"), why: String(o.why || ""), tip: String(o.tip || ""),
@@ -478,22 +519,28 @@ ${closet}`;
       .filter(o => o.itemIds.length && voteOf(o.itemIds) !== -1);
     if (!outs.length) { status(st, "No outfit could be made from your items. Add more pieces or change your wishes."); return; }
     S.lastResults = outs;
-    status(st, res.missing ? `<strong>Missing from your closet:</strong> ${esc(res.missing)}` : "");
-    out.innerHTML = outs.map((o, i) => outfitCard(o, ctx,
-      `<button class="btn" data-save="${i}">Save</button>${voteButtons(o.itemIds)}<button class="btn ghost" data-share-res="${i}">Share</button>`)).join("") +
-      `<button class="btn ghost block" id="againBtn">Different suggestions</button>`;
+    status(st, "");
+    out.innerHTML = `<div class="reshead"><h2 class="headline">Curated from your closet</h2><span class="label" style="color:var(--accent-deep)">${outs.length} ${outs.length === 1 ? "look" : "looks"} ready</span></div>` +
+      (res.missing ? `<p class="missing"><strong>Missing from your closet:</strong> ${esc(res.missing)}</p>` : "") +
+      outs.map((o, i) => outfitCard(o, ctx,
+        `<button class="btn" data-save="${i}">${ic("bookmark")}<span>Save look</span></button><button class="btn ghost" data-share-res="${i}">${ic("share")}Share</button>`, i)).join("") +
+      `<button class="btn ghost block" id="againBtn">${ic("spark")}Different suggestions</button>`;
+    $("#ctxPanel").open = false;
+    out.scrollIntoView({ behavior: "smooth", block: "start" });
     $("#againBtn").onclick = () => suggest();
   } catch (e) { status(st, esc(e.message || "That didn’t work.")); }
-  finally { btn.disabled = false; }
+  finally { btn.disabled = false; $("#askBtn").disabled = false; }
 }
-function outfitCard(o, ctx, actions){
+function outfitCard(o, ctx, actions, idx){
   const byId = new Map(S.items.map(i => [i.id, i]));
   const pieces = (o.itemIds || []).map(id => byId.get(id)).filter(Boolean);
-  return `<article class="outfit" data-ctx="${esc(JSON.stringify(ctx || null))}">
+  const kind = idx == null ? (ctx?.occasion || "Saved look") : idx === 0 ? "Primary recommendation" : "Alternative pairing";
+  return `<article class="outfit look" data-ctx="${esc(JSON.stringify(ctx || null))}">
+    <div class="top"><span class="eyebrow">${idx == null ? "" : `Look ${String(idx + 1).padStart(2, "0")} · `}${esc(kind)}</span>${voteButtons(o.itemIds || [])}</div>
     <h2>${esc(o.title)}</h2>
-    ${ctx ? `<div class="ctx">${esc([ctx.occasion, ctx.place, ctx.weather].filter(Boolean).join(" – "))}</div>` : ""}
-    <div class="flatlay">${pieces.map(p => `<figure>${imgTag(p, p.name) || '<div style="aspect-ratio:1"></div>'}<figcaption>${esc(p.name)}</figcaption></figure>`).join("") || `<p class="muted small">The items in this outfit are no longer in your closet.</p>`}</div>
-    ${o.why ? `<p class="why">${esc(o.why)}</p>` : ""}${o.tip ? `<p class="tip">${esc(o.tip)}</p>` : ""}
+    ${ctx ? `<div class="ctxline">${esc([idx == null ? "" : ctx.occasion, ctx.place, ctx.weather].filter(Boolean).join(" · "))}</div>` : ""}
+    <div class="pieces">${pieces.map(p => `<figure><div class="ph">${imgTag(p, p.name)}</div><figcaption><span class="label">${esc(p.category || "")}</span><span class="pn">${esc(p.name)}</span></figcaption></figure>`).join("") || `<p class="muted small">The items in this look are no longer in your closet.</p>`}</div>
+    ${o.why || o.tip ? `<div class="why">${ic("bulb")}<div>${o.why ? `<p>${esc(o.why)}</p>` : ""}${o.tip ? `<p class="tip">${esc(o.tip)}</p>` : ""}</div></div>` : ""}
     <div class="row">${actions}</div></article>`;
 }
 $("#results").addEventListener("click", async e => {
@@ -501,7 +548,7 @@ $("#results").addEventListener("click", async e => {
   if (sv) {
     const o = S.lastResults[sv.dataset.save]; sv.disabled = true;
     const rec = { id: newId(), ...o, context: S.lastCtx, createdAt: Date.now() };
-    try { await idb.put("outfits", rec); S.outfits.unshift(rec); renderSaved(); sv.textContent = "Saved"; toast("Outfit saved"); }
+    try { await idb.put("outfits", rec); S.outfits.unshift(rec); renderSaved(); sv.querySelector("span").textContent = "Saved"; toast("Look saved"); }
     catch { sv.disabled = false; toast("Couldn’t save the outfit"); }
   }
   const sh = e.target.closest("[data-share-res]"); if (sh) shareOutfit(S.lastResults[sh.dataset.shareRes]);
@@ -510,10 +557,10 @@ $("#results").addEventListener("click", async e => {
 /* ================= Saved ================= */
 function renderSaved(){
   const list = S.outfits;
-  $("#savedCount").textContent = list.length ? String(list.length) : "";
+  $("#savedCount").textContent = list.length ? list.length + (list.length === 1 ? " look" : " looks") : "";
   $("#savedEmpty").hidden = list.length > 0;
   $("#savedList").innerHTML = list.map(o => outfitCard(o, o.context,
-    `${voteButtons(o.itemIds || [])}<button class="btn ghost" data-share="${esc(o.id)}">Share</button><button class="btn danger" data-del="${esc(o.id)}">Remove</button>`)).join("");
+    `<button class="btn ghost" data-share="${esc(o.id)}">${ic("share")}Share</button><button class="btn danger" data-del="${esc(o.id)}">Remove</button>`)).join("");
 }
 $("#savedList").addEventListener("click", async e => {
   const d = e.target.closest("[data-del]");
@@ -533,18 +580,18 @@ async function shareOutfit(o){
   const rows = Math.ceil(pieces.length / cols), gap = 24;
   const cw = (W - 2 * pad - gap * (cols - 1)) / cols, ch = Math.min(cw * 1.15, (H - top - pad - gap * (rows - 1)) / rows);
   const c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d");
-  x.fillStyle = "#ECEEE9"; x.fillRect(0, 0, W, H);
-  x.fillStyle = "#1D2629"; x.font = `64px ${serif}`;
+  x.fillStyle = "#FAF9F6"; x.fillRect(0, 0, W, H);
+  x.fillStyle = "#1A1918"; x.font = `500 64px ${serif}`;
   let title = o.title; while (x.measureText(title).width > W - 2 * pad && title.length > 4) title = title.slice(0, -2) + "…";
   x.fillText(title, pad, 110);
-  x.fillStyle = "#5E6A6C"; x.font = `30px ${sans}`; x.fillText("From my wardrobe", pad, 156);
+  x.fillStyle = "#B85D43"; x.font = `600 24px ${sans}`; x.fillText("FROM MY WARDROBE", pad, 156);
   for (let i = 0; i < pieces.length; i++) {
     const cx = pad + (i % cols) * (cw + gap), cy = top + Math.floor(i / cols) * (ch + gap);
-    x.fillStyle = "#FFFFFF"; x.beginPath(); x.roundRect ? x.roundRect(cx, cy, cw, ch, 18) : x.rect(cx, cy, cw, ch); x.fill();
+    x.fillStyle = "#F2F0EC"; x.beginPath(); x.roundRect ? x.roundRect(cx, cy, cw, ch, 8) : x.rect(cx, cy, cw, ch); x.fill();
     try { const img = await loadImg(imgSrc(pieces[i]));
       const s = Math.min((cw - 32) / img.width, (ch - 70) / img.height), w = img.width * s, h = img.height * s;
       x.drawImage(img, cx + (cw - w) / 2, cy + 16 + (ch - 70 - h) / 2, w, h); } catch {}
-    x.fillStyle = "#5E6A6C"; x.font = `24px ${sans}`;
+    x.fillStyle = "#1A1918"; x.font = `500 24px ${sans}`;
     let label = pieces[i].name; while (x.measureText(label).width > cw - 32 && label.length > 4) label = label.slice(0, -2) + "…";
     x.fillText(label, cx + 16, cy + ch - 22);
   }
@@ -632,7 +679,7 @@ async function importData(file){
 }
 
 /* ================= Start ================= */
-function renderAll(){ renderRack(); renderSaved(); renderLearn(); }
+function renderAll(){ renderRack(); renderSaved(); renderLearn(); renderCtx(); }
 async function loadAll(){
   const by = (a, b) => (b.createdAt || b.updatedAt || 0) - (a.createdAt || a.updatedAt || 0);
   [S.items, S.outfits, S.feedback] = await Promise.all(["items","outfits","feedback"].map(s => idb.all(s).then(r => r.sort(by))));

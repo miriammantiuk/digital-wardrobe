@@ -432,7 +432,8 @@ function chipGroup(el, values, get, set, toggle = true){
   el.onclick = e => { const b = e.target.closest(".chip"); if (!b) return; set(toggle && get() === b.dataset.v ? null : b.dataset.v); chipGroup(el, values, get, set, toggle); };
 }
 const renderWxChips = () => chipGroup($("#wxChips"), WXC, () => S.wx, v => { S.wx = v; S.wxManual = true; renderCtx(); });
-chipGroup($("#catChips"), ["All", ...CATS], () => S.cat, v => { S.cat = v; renderRack(); }, false);
+const renderCatChips = () => chipGroup($("#catChips"), ["All", ...(S.items.some(i => i.review) ? ["New"] : []), ...CATS], () => S.cat, v => { S.cat = v; renderRack(); }, false);
+renderCatChips();
 chipGroup($("#occChips"), OCC, () => S.occ, v => { S.occ = v; renderCtx(); });
 chipGroup($("#dayChips"), DAYS, () => DAYS[S.day], v => {
   S.day = DAYS.indexOf(v);
@@ -455,12 +456,16 @@ function renderRack(){
   $("#count").textContent = all.length + (all.length === 1 ? " Item" : " Items");
   const favs = all.filter(it => itemScore(it.id) >= 2).length;
   $("#favCount").hidden = !favs; $("#favCount").textContent = favs + (favs === 1 ? " favorite" : " favorites");
-  const list = all.filter(it => (S.cat === "All" || it.category === S.cat) &&
+  const nNew = all.filter(i => i.review).length;
+  $("#reviewAll").hidden = !nNew;
+  if (S.cat === "New" && !nNew) S.cat = "All";
+  if (!!$('#catChips [data-v="New"]') !== !!nNew) renderCatChips();
+  const list = all.filter(it => (S.cat === "All" || (S.cat === "New" ? it.review : it.category === S.cat)) &&
     (!S.q || [it.name, it.category, it.color, it.material, it.pattern, it.formality, ...(it.tags || []), it.notes].join(" ").toLowerCase().includes(S.q)));
   $("#rackEmpty").hidden = all.length > 0;
   $("#rack").innerHTML = list.map(it => `
     <button class="gcard" data-id="${esc(it.id)}">
-      <div class="ph ${it.studio ? "studio" : ""}">${imgTag(it)}${itemScore(it.id) >= 2 ? `<span class="fav" aria-label="Favorite">${ic("heart")}</span>` : ""}${busy.has(it.id) ? `<span class="busy"><span class="spin"></span>Product photo …</span>` : ""}</div>
+      <div class="ph ${it.studio ? "studio" : ""}">${imgTag(it)}${itemScore(it.id) >= 2 ? `<span class="fav" aria-label="Favorite">${ic("heart")}</span>` : ""}${it.review ? `<span class="new">New</span>` : ""}${busy.has(it.id) ? `<span class="busy"><span class="spin"></span>Product photo …</span>` : ""}</div>
       <div class="meta"><span class="label">${esc([it.category, it.color].filter(Boolean).join(" • "))}</span></div>
       <div class="nm">${esc(it.name || "Untitled")}</div>
     </button>`).join("") || (all.length ? `<p class="muted small" style="grid-column:1/-1">Nothing matches this filter.</p>` : "");
@@ -516,7 +521,7 @@ function openItem(id){
   };
   $("#eTry").onclick = () => tryOn([id], null);
   $("#eSave").onclick = async () => {
-    Object.assign(it, readForm("e_"));
+    Object.assign(it, readForm("e_")); delete it.review;
     try { await idb.put("items", it); renderRack(); toast("Saved"); closeSheet(); } catch { toast("Couldn’t save"); }
   };
   $("#eDel").onclick = async () => {
@@ -660,6 +665,75 @@ $("#savePending").onclick = async () => {
   toast(`${ok} ${ok === 1 ? "item" : "items"} added to your closet`);
   go("schrank");
   if (auto && fresh.length) makeProductPhotos(fresh);
+};
+
+/* ================= Bulk import ================= */
+// Pick many photos at once: each is analyzed, every detected piece is cropped and saved
+// straight away, marked "New" so it can be checked later.
+let bulkRun = null;
+function bulkUI(done, total, found, note){
+  $("#bulkBar").style.width = (total ? done / total * 100 : 0) + "%";
+  $("#bulkText").textContent = `${done} of ${total} photos · ${found} ${found === 1 ? "item" : "items"} found${note ? " · " + note : ""}`;
+}
+async function bulkImport(files){
+  files = [...files].filter(f => f.type.startsWith("image/") || /\.(jpe?g|png|heic|webp)$/i.test(f.name));
+  if (!files.length) return;
+  if (!hasAI()) { toast("Bulk import needs AI. Connect it in Settings."); return; }
+  if (bulkRun) { toast("An import is already running"); return; }
+  go("add"); resetAdd();
+  const run = bulkRun = { stop: false };
+  $("#capHint").hidden = true; $("#bulk").hidden = false;
+  $("#bulkThumbs").innerHTML = files.map((_, i) => `<span class="wait" id="bt${i}"></span>`).join("");
+  let wake = null; try { wake = await navigator.wakeLock?.request("screen"); } catch {}
+  let found = 0, failed = 0, done = 0;
+  bulkUI(0, files.length, 0);
+  for (const [i, file] of files.entries()) {
+    if (run.stop) break;
+    const cell = $("#bt" + i);
+    try {
+      const img = await loadImg(file);
+      const full = draw(img, 0, 0, img.naturalWidth, img.naturalHeight, 1568);
+      cell.innerHTML = `<img alt="" src="${draw(full, 0, 0, full.width, full.height, 120).toDataURL("image/jpeg", .7)}">`; cell.className = "";
+      let res;
+      for (let attempt = 0; ; attempt++) {
+        try { res = await llm(ANALYZE_PROMPT, await blobOf(full)); break; }
+        catch (e) {
+          if (e.code === "limit" && attempt < 2) { bulkUI(done, files.length, found, "waiting for the rate limit …"); await new Promise(r => setTimeout(r, 20000)); continue; }
+          throw e;
+        }
+      }
+      const pieces = (Array.isArray(res?.items) ? res.items : []).filter(f => f && f.name);
+      for (const f of pieces) {
+        const nbox = normBox(full, f), c = cropBox(full, nbox);
+        const item = { id: newId(), name: String(f.name), category: CATS.includes(f.category) ? f.category : "Top", color: String(f.color || ""), material: String(f.material || ""),
+          pattern: String(f.pattern || ""), formality: FORMAL.includes(f.formality) ? f.formality : "casual", warmth: Math.min(5, Math.max(1, Number(f.warmth) || 3)),
+          waterproof: !!f.waterproof, season: Array.isArray(f.season) ? f.season.map(String) : [], tags: Array.isArray(f.tags) ? f.tags.map(String) : [],
+          createdAt: Date.now(), review: true, source: file.name, blob: await blobOf(draw(c, 0, 0, c.width, c.height, 900)) };
+        await idb.put("items", item); S.items.unshift(item); found++;
+      }
+      cell.insertAdjacentHTML("beforeend", `<b>${pieces.length}</b>`);
+      renderRack();
+    } catch (e) {
+      failed++; cell.className = "fail"; cell.insertAdjacentHTML("beforeend", "<b>!</b>"); cell.title = e.message || "Failed";
+      if (["auth", "no_key", "credit", "inactive", "no_fn"].includes(e.code)) { toast(e.message); break; }
+    }
+    bulkUI(++done, files.length, found);
+  }
+  try { await wake?.release(); } catch {}
+  bulkRun = null;
+  bulkUI(done, files.length, found, run.stop ? "stopped" : failed ? `${failed} failed` : "done");
+  $("#bulkStop").textContent = "Close";
+  $("#bulkStop").onclick = () => { $("#bulk").hidden = true; $("#capHint").hidden = false; $("#bulkStop").textContent = "Stop"; $("#bulkStop").onclick = stopBulk; };
+  toast(`${found} ${found === 1 ? "item" : "items"} imported. Check them under “New”.`);
+  if (found) { S.cat = "New"; renderCatChips(); renderRack(); }
+}
+const stopBulk = () => { if (bulkRun) { bulkRun.stop = true; $("#bulkText").textContent += " · stopping after this photo …"; } };
+$("#bulkStop").onclick = stopBulk;
+$("#bulkIn").onchange = e => { const f = [...e.target.files]; e.target.value = ""; bulkImport(f); };
+document.addEventListener("change", e => { if (e.target.matches(".bulkPick")) { const f = [...e.target.files]; e.target.value = ""; bulkImport(f); } });
+$("#reviewAll").onclick = async () => {
+  for (const it of S.items.filter(i => i.review)) { delete it.review; await idb.put("items", it); }
+  S.cat = "All"; renderCatChips(); renderRack(); toast("All items marked as checked");
 };
 
 /* ================= Likes & learning ================= */

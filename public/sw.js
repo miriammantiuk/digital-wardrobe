@@ -1,6 +1,6 @@
 // Wardrobe – service worker: makes the app installable and lets it start offline.
 // Bump VERSION whenever you change any file, so phones pick up the new version.
-const VERSION = "wardrobe-v4";
+const VERSION = "wardrobe-v5";
 const SHELL = ["./", "./index.html", "./app.js", "./manifest.webmanifest",
   "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png"];
 
